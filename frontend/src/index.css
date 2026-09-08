@@ -1,0 +1,35 @@
+/* ──────────────────────────────────────────────────────────
+   ROOT STYLESHEET — single Tailwind compilation entry point
+   ──────────────────────────────────────────────────────────
+   Each app's classes are scanned from its own folder only
+   (via @source), keeping scan scope bounded as the project
+   grows. Each app's CSS variables/resets are scoped under
+   [data-app="..."] so no cross-app leakage is possible.
+   ────────────────────────────────────────────────────────── */
+
+@import "tailwindcss" source(none);
+
+/* Scan each app's source folder independently */
+@source "./student/**/*.{js,ts,jsx,tsx}";
+@source "./admin/**/*.{js,ts,jsx,tsx}";
+@source "./superadmin/**/*.{js,ts,jsx,tsx}";
+@source "./faculty/**/*.{js,ts,jsx,tsx}";
+@source "./auth/**/*.{js,ts,jsx,tsx}";
+@source "./*.{js,ts,jsx,tsx}";
+
+@import "tw-animate-css";
+
+/* Scoped per-app design tokens + resets (see data-app wrappers) */
+@import "./student/styles/globals.css";
+@import "./admin/styles/globals.css";
+@import "./superadmin/styles/globals.css";
+@import "./faculty/styles/globals.css";
+
+/* Root-level resets — apply only to html/#root, never to app content */
+@layer base {
+  html, body, #root {
+    min-height: 100vh;
+    height: 100%;
+    margin: 0;
+  }
+}

@@ -1,0 +1,84 @@
+@import "tailwindcss";
+
+[data-app="superadmin"] {
+  /* Enterprise Color System - Neutral, Professional */
+  --color-canvas: #f5f6f8;
+  --color-surface: #ffffff;
+  --color-surface-elevated: #fafbfc;
+  
+  --color-border: #d8dce2;
+  --color-border-subtle: #e8eaed;
+  
+  --color-text-primary: #1f2937;
+  --color-text-secondary: #6b7280;
+  --color-text-tertiary: #9ca3af;
+  
+  --color-accent-primary: #1e40af;
+  --color-accent-hover: #1e3a8a;
+  
+  --color-sidebar-bg: #1f2937;
+  --color-sidebar-text: #9ca3af;
+  --color-sidebar-active: #e5e7eb;
+  
+  --color-success: #059669;
+  --color-warning: #d97706;
+  --color-danger: #dc2626;
+  
+  --spacing-unit: 4px;
+  --border-radius-sm: 4px;
+  --border-radius-md: 6px;
+  --border-radius-lg: 8px;
+}
+
+/* Toast Animation */
+@keyframes slideInRight {
+  from {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+[data-app="superadmin"] {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  color: var(--color-text-primary);
+  background: var(--color-canvas);
+}
+
+/* Typography - Restrained, Professional */
+[data-app="superadmin"] h1 {
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+
+[data-app="superadmin"] h2 {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+[data-app="superadmin"] h3 {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+[data-app="superadmin"] p {
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* Remove default margins for precise control */
+[data-app="superadmin"] h1,
+[data-app="superadmin"] h2,
+[data-app="superadmin"] h3,
+[data-app="superadmin"] p {
+  margin: 0;
+}
