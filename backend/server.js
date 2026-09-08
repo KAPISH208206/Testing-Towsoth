@@ -44,16 +44,21 @@ app.use(
       // CLIENT_ORIGIN supports comma-separated list:
       // "http://localhost:3000,https://testing-towsoth-rsdx.vercel.app"
       const allowed = (process.env.CLIENT_ORIGIN || "http://localhost:3000")
-        .split(",")
-        .map((o) => o.trim())
-        .filter(Boolean);
+  .split(",")
+  .map((o) => o.trim())
+  .filter(Boolean);
 
-      if (allowed.includes(origin)) {
-        callback(null, true);
-      } else {
-        console.warn(`⚠️  CORS blocked origin: "${origin}" | Allowed: ${allowed.join(", ")}`);
-        callback(new Error(`CORS: origin "${origin}" not allowed`));
-      }
+const isVercelPreview =
+  /^https:\/\/testing-towsoth(?:-[a-z0-9-]+)*\.vercel\.app$/i.test(origin);
+
+if (allowed.includes(origin) || isVercelPreview) {
+  callback(null, true);
+} else {
+  console.warn(
+    `⚠️ CORS blocked origin: "${origin}" | Allowed: ${allowed.join(", ")}`
+  );
+  callback(new Error(`CORS: origin "${origin}" not allowed`));
+}
     },
     credentials: true,
   })
