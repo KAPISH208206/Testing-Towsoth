@@ -8,6 +8,7 @@ export default defineConfig({
   resolve: {
     extensions: ['.js', '.jsx', '.ts', '.tsx', '.json'],
     alias: {
+      '@auth': path.resolve(__dirname, 'src/auth'),
       // ── Versioned import aliases (carried over from Figma-make exports) ──
       'vaul@1.1.2': 'vaul',
       'sonner@2.0.3': 'sonner',
