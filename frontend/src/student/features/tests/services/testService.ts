@@ -1,2 +1,2 @@
-export { buildMockTestResults, getCompletedTests, getRecentTestResults, getUpcomingTests } from "@/services/testService";
-export type { CompletedTestItem, UpcomingTestItem } from "@/services/testService";
+export { completeFixPlan, getClassResults, getCompletedTests, getFixPlanForTest, getRecentTestResults, getUpcomingTests, listFixPlans } from "@/services/testService";
+export type { ClassResults, CompletedTestItem, FixPlanSummary, RecentTestResult, UpcomingTestItem } from "@/services/testService";

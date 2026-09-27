@@ -1,6 +1,7 @@
 import { usePageNavigation } from './hooks/usePageNavigation';
 import { AdminLayout } from './components/layout';
 import { AppProviders } from './layouts/AppProviders';
+import { PageErrorBoundary } from './components/layout/PageErrorBoundary';
 
 /**
  * AdminApp — mounted at /admin/* by the unified root router.
@@ -18,7 +19,9 @@ export default function AdminApp() {
     <div data-app="admin" className="h-full w-full">
       <AppProviders>
         <AdminLayout activePage={activePage} onNavigate={navigateToPage}>
-          {activePageContent}
+          <PageErrorBoundary key={activePage} pageName={activePage}>
+            {activePageContent}
+          </PageErrorBoundary>
         </AdminLayout>
       </AppProviders>
     </div>

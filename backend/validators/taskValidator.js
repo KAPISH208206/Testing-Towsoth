@@ -19,7 +19,7 @@ const validateCreateTask = [
     .withMessage("dueDate must be in YYYY-MM-DD format."),
   body("type")
     .optional()
-    .isIn(["study", "assignment", "test", "deadline", "personal"])
+    .isIn(["study", "practice", "revision", "assignment", "test", "deadline", "personal"])
     .withMessage("Invalid task type."),
   body("priority")
     .optional()

@@ -1,7 +1,7 @@
 export {
   getTodayPoints,
   getWeeklyPoints,
-  saveDailyPoints,
+  logStudyHours,
 } from "@/services/plannerService";
 
 export {

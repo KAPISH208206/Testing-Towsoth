@@ -15,6 +15,7 @@ export interface UsersFilters {
   searchTerm: string;
   statusFilter: "all" | UserStatus;
   roleFilter: "all" | string;
+  institutionFilter: "all" | string;
 }
 
 export interface UsersStats {
@@ -23,3 +24,13 @@ export interface UsersStats {
   suspended: number;
   inactive: number;
 }
+
+// Account types the backend returns (roles are separate account collections).
+export const ROLE_OPTIONS: { value: string; label: string }[] = [
+  { value: "student", label: "Student" },
+  { value: "faculty", label: "Faculty" },
+  { value: "admin", label: "Admin" },
+  { value: "super_admin", label: "Super Admin" },
+];
+
+export const roleLabel = (role: string) => ROLE_OPTIONS.find((r) => r.value === role)?.label ?? role;

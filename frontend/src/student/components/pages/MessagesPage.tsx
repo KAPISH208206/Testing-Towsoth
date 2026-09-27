@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Send, MessageSquare, Star } from 'lucide-react';
-import { useSession } from '../../auth/SessionContext';
+import { useSession } from '@auth/SessionContext';
 import {
   getThreads,
   getThreadMessages,

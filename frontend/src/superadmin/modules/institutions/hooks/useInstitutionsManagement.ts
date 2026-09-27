@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useApp } from "../../../contexts/AppContext";
 import { INSTITUTION_FEATURES, filterInstitutions } from "../services/institutionsService";
 import type { InstitutionsTab, InstitutionsTabId } from "../types";
+import { useEscapeKey } from "../../../hooks/useEscapeKey";
 
 const TABS: InstitutionsTab[] = [
   { id: "overview", label: "Overview" },
@@ -31,6 +32,7 @@ export function useInstitutionsManagement() {
   const [showResumeModal, setShowResumeModal] = useState(false);
   const [showArchiveModal, setShowArchiveModal] = useState(false);
   const [showPlanChangeModal, setShowPlanChangeModal] = useState(false);
+  useEscapeKey(showPlanChangeModal, () => setShowPlanChangeModal(false));
   const [showAddWizard, setShowAddWizard] = useState(false);
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
 

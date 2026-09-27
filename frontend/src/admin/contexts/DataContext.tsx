@@ -1,5 +1,4 @@
 import { createContext, useContext, useEffect, useState, ReactNode } from 'react';
-import * as mockData from '../data/mockData';
 import * as calculations from '../utils/calculations';
 import { adminApi } from '../services/apiClient';
 import {
@@ -31,10 +30,21 @@ import type { ContentItem } from '../types/operations';
 // All components must consume data through this context
 // =============================================================================
 
+/** A temporary password the server just issued, shown once to the admin. */
+export interface IssuedCredential {
+  role: 'student' | 'faculty';
+  name: string;
+  email: string;
+  temporaryPassword: string;
+}
+
 export interface DataContextType {
   // Loading/error state for the initial fetch from the backend
   isLoading: boolean;
   error: string | null;
+  /** Temporary passwords issued by creates in this session (shown once, then cleared). */
+  issuedCredentials: IssuedCredential[];
+  clearIssuedCredentials: () => void;
 
   // Core entities (READ-ONLY from single source)
   institution: Institution;
@@ -90,9 +100,9 @@ export interface DataContextType {
   getTimeSlotsByBatch: (batchId: string) => TimeSlot[];
   
   // Student metrics (derived values)
-  getStudentAttendance: (studentId: string) => number;
-  getStudentGPA: (studentId: string) => number;
-  getStudentPercentage: (studentId: string) => number;
+  getStudentAttendance: (studentId: string) => number | null;
+  getStudentGPA: (studentId: string) => number | null;
+  getStudentPercentage: (studentId: string) => number | null;
   getStudentRiskLevel: (studentId: string) => 'Low' | 'Medium' | 'High';
   getStudentTrend: (studentId: string) => 'up' | 'down' | 'neutral';
   getStudentAcademicTags: (studentId: string) => string[];
@@ -115,7 +125,7 @@ export interface DataContextType {
     totalStaff: number;
     totalStreams: number;
     totalBatches: number;
-    averageAttendance: number;
+    averageAttendance: number | null;
   };
 
   // Write actions — create/update/delete (calls the real backend)
@@ -137,6 +147,7 @@ export interface DataContextType {
   createStudent: (data: { name: string; rollNo: string; email?: string; phone?: string; streamId: string; batchId: string; enrollmentDate?: string }) => Promise<Student>;
   updateStudentRecord: (id: string, updates: Partial<Student>) => Promise<Student>;
   deleteStudentRecord: (id: string) => Promise<void>;
+  setStudentRiskFlag: (id: string, flagged: boolean) => Promise<void>;
 
   createFaculty: (data: { name: string; employeeId?: string; email: string; department?: string; designation?: string; specialization?: string; subjectIds?: string[]; batchIds?: string[] }) => Promise<Faculty>;
   updateFacultyRecord: (id: string, updates: Partial<Faculty>) => Promise<Faculty>;
@@ -145,21 +156,41 @@ export interface DataContextType {
   createSubjectAssignment: (data: { subjectId: string; facultyId: string; batchId: string; semester?: number; academicYear?: string }) => Promise<SubjectAssignment>;
   deleteSubjectAssignmentRecord: (id: string) => Promise<void>;
 
-  createStaff: (data: { name: string; employeeId?: string; email: string; department?: string }) => Promise<Staff>;
+  createStaff: (data: { name: string; employeeId?: string; email: string; department?: string; role?: string }) => Promise<Staff>;
   updateStaffRecord: (id: string, updates: Partial<Staff>) => Promise<Staff>;
   deleteStaffRecord: (id: string) => Promise<void>;
 }
 
 const DataContext = createContext<DataContextType | undefined>(undefined);
 
+// Placeholder until the real institution profile loads — intentionally blank.
+const EMPTY_INSTITUTION: Institution = { id: '', name: '', establishedYear: 0, type: 'College', address: '', email: '', phone: '' };
+
+// Server content documents → the table rows the admin UI renders.
+const toContentItems = (docs: any[], batchList: Batch[]): ContentItem[] =>
+  docs.map((c) => {
+    const batch = c.batchId ? batchList.find((b) => b.id === c.batchId) : null;
+    return {
+      id: c.id,
+      title: c.payload?.title || c.topic || `${c.category} content`,
+      type: c.category,
+      subject: c.subjectName || 'General',
+      uploadDate: c.createdAt,
+      status: c.isActive ? 'Published' : 'Draft',
+      visibility: batch ? batch.name : 'All batches',
+      url: c.payload?.url,
+    };
+  });
+
 export function DataProvider({ children }: { children: ReactNode }) {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Each entity now lives in its own state, initialised to an empty/mock
-  // value and then replaced once the real fetch resolves. Falling back to
-  // mockData on fetch failure keeps the dashboard usable instead of blank.
-  const [institution, setInstitution] = useState<Institution>(mockData.institution);
+  // Each entity lives in its own state, empty until the real fetch
+  // resolves. A failed fetch is reported (never replaced with sample data).
+  const [institution, setInstitution] = useState<Institution>(EMPTY_INSTITUTION);
+  const [issuedCredentials, setIssuedCredentials] = useState<IssuedCredential[]>([]);
+  const clearIssuedCredentials = () => setIssuedCredentials([]);
   const [streams, setStreams] = useState<Stream[]>([]);
   const [batches, setBatches] = useState<Batch[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
@@ -185,12 +216,14 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setIsLoading(true);
       setError(null);
 
-      // Each call is independent — if one endpoint fails (e.g. institution
-      // profile not yet created), the rest still populate normally.
-      const safe = async <T,>(promise: Promise<T>, fallback: T): Promise<T> => {
+      // Each call is independent — if one endpoint fails, the rest still
+      // populate, and the failure is reported by name (never masked).
+      const failed: string[] = [];
+      const safe = async <T,>(promise: Promise<T>, fallback: T, label = ''): Promise<T> => {
         try {
           return await promise;
         } catch {
+          if (label) failed.push(label);
           return fallback;
         }
       };
@@ -218,27 +251,27 @@ export function DataProvider({ children }: { children: ReactNode }) {
         timetableEntriesRes,
         contentRes,
       ] = await Promise.all([
-        safe(adminApi.get<{ data: { institution: Institution } }>('/data/institution'), { data: { institution: mockData.institution } }),
-        safe(adminApi.get<{ data: { streams: Stream[] } }>('/data/streams'), { data: { streams: mockData.streams } }),
-        safe(adminApi.get<{ data: { batches: Batch[] } }>('/data/batches'), { data: { batches: mockData.batches } }),
-        safe(adminApi.get<{ data: { subjects: Subject[] } }>('/data/subjects'), { data: { subjects: mockData.subjects } }),
-        safe(adminApi.get<{ data: { students: Student[] } }>('/data/students'), { data: { students: mockData.students } }),
-        safe(adminApi.get<{ data: { faculty: Faculty[] } }>('/data/faculty'), { data: { faculty: mockData.faculty } }),
-        safe(adminApi.get<{ data: { staff: Staff[] } }>('/data/staff'), { data: { staff: mockData.staff } }),
-        safe(adminApi.get<{ data: { subjectAssignments: SubjectAssignment[] } }>('/data/subject-assignments'), { data: { subjectAssignments: mockData.subjectAssignments } }),
-        safe(adminApi.get<{ data: { activity: RecentActivityItem[] } }>('/data/recent-activity'), { data: { activity: [] } }),
-        safe(adminApi.get<{ data: { attendanceRecords: AttendanceRecord[] } }>('/data/attendance-records'), { data: { attendanceRecords: mockData.attendanceRecords } }),
-        safe(adminApi.get<{ data: { assessments: Assessment[] } }>('/data/assessments'), { data: { assessments: mockData.assessments } }),
-        safe(adminApi.get<{ data: { assessmentMarks: AssessmentMark[] } }>('/data/assessment-marks'), { data: { assessmentMarks: mockData.assessmentMarks } }),
-        safe(adminApi.get<{ data: { projects: Project[] } }>('/data/projects'), { data: { projects: mockData.projects } }),
-        safe(adminApi.get<{ data: { researchPapers: ResearchPaper[] } }>('/data/research-papers'), { data: { researchPapers: mockData.researchPapers } }),
-        safe(adminApi.get<{ data: { patents: Patent[] } }>('/data/patents'), { data: { patents: mockData.patents } }),
-        safe(adminApi.get<{ data: { innovationParticipations: InnovationParticipation[] } }>('/data/innovation-participations'), { data: { innovationParticipations: mockData.innovationParticipations } }),
-        safe(adminApi.get<{ data: { facultyRatings: FacultyRating[] } }>('/data/faculty-ratings'), { data: { facultyRatings: mockData.facultyRatings } }),
-        safe(adminApi.get<{ data: { staffPerformanceRecords: StaffPerformance[] } }>('/data/staff-performance'), { data: { staffPerformanceRecords: mockData.staffPerformanceRecords } }),
-        safe(adminApi.get<{ data: { timeSlots: TimeSlot[] } }>('/data/time-slots'), { data: { timeSlots: mockData.timeSlots } }),
-        safe(adminApi.get<{ data: { timetableEntries: TimetableEntry[] } }>('/data/timetable-entries'), { data: { timetableEntries: mockData.timetableEntries } }),
-        safe(adminApi.get<{ data: { content: any[] } }>('/content'), { data: { content: [] } }),
+        safe(adminApi.get<{ data: { institution: Institution } }>('/data/institution'), { data: { institution: EMPTY_INSTITUTION } }, 'institution profile'),
+        safe(adminApi.get<{ data: { streams: Stream[] } }>('/data/streams'), { data: { streams: [] } }, 'streams'),
+        safe(adminApi.get<{ data: { batches: Batch[] } }>('/data/batches'), { data: { batches: [] } }, 'batches'),
+        safe(adminApi.get<{ data: { subjects: Subject[] } }>('/data/subjects'), { data: { subjects: [] } }, 'subjects'),
+        safe(adminApi.get<{ data: { students: Student[] } }>('/data/students'), { data: { students: [] } }, 'students'),
+        safe(adminApi.get<{ data: { faculty: Faculty[] } }>('/data/faculty'), { data: { faculty: [] } }, 'faculty'),
+        safe(adminApi.get<{ data: { staff: Staff[] } }>('/data/staff'), { data: { staff: [] } }, 'staff'),
+        safe(adminApi.get<{ data: { subjectAssignments: SubjectAssignment[] } }>('/data/subject-assignments'), { data: { subjectAssignments: [] } }, 'subject assignments'),
+        safe(adminApi.get<{ data: { activity: RecentActivityItem[] } }>('/data/recent-activity'), { data: { activity: [] } }, 'recent activity'),
+        safe(adminApi.get<{ data: { attendanceRecords: AttendanceRecord[] } }>('/data/attendance-records'), { data: { attendanceRecords: [] } }, 'attendance'),
+        safe(adminApi.get<{ data: { assessments: Assessment[] } }>('/data/assessments'), { data: { assessments: [] } }, 'assessments'),
+        safe(adminApi.get<{ data: { assessmentMarks: AssessmentMark[] } }>('/data/assessment-marks'), { data: { assessmentMarks: [] } }, 'assessment marks'),
+        safe(adminApi.get<{ data: { projects: Project[] } }>('/data/projects'), { data: { projects: [] } }, 'projects'),
+        safe(adminApi.get<{ data: { researchPapers: ResearchPaper[] } }>('/data/research-papers'), { data: { researchPapers: [] } }, 'research papers'),
+        safe(adminApi.get<{ data: { patents: Patent[] } }>('/data/patents'), { data: { patents: [] } }, 'patents'),
+        safe(adminApi.get<{ data: { innovationParticipations: InnovationParticipation[] } }>('/data/innovation-participations'), { data: { innovationParticipations: [] } }, 'innovation participations'),
+        safe(adminApi.get<{ data: { facultyRatings: FacultyRating[] } }>('/data/faculty-ratings'), { data: { facultyRatings: [] } }, 'faculty ratings'),
+        safe(adminApi.get<{ data: { staffPerformanceRecords: StaffPerformance[] } }>('/data/staff-performance'), { data: { staffPerformanceRecords: [] } }, 'staff performance'),
+        safe(adminApi.get<{ data: { timeSlots: TimeSlot[] } }>('/data/time-slots'), { data: { timeSlots: [] } }, 'time slots'),
+        safe(adminApi.get<{ data: { timetableEntries: TimetableEntry[] } }>('/data/timetable-entries'), { data: { timetableEntries: [] } }, 'timetable'),
+        safe(adminApi.get<{ data: { content: any[] } }>('/content'), { data: { content: [] } }, 'content'),
       ]);
 
       if (cancelledRef?.current) return;
@@ -263,22 +296,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setStaffPerformanceRecords(staffPerformanceRes.data.staffPerformanceRecords);
       setTimeSlots(timeSlotsRes.data.timeSlots);
       setTimetableEntries(timetableEntriesRes.data.timetableEntries);
-      setContent(
-        contentRes.data.content.map((c: any) => {
-          const batch = c.batchId ? batchesRes.data.batches.find((b) => b.id === c.batchId) : null;
-          return {
-            id: c.id,
-            title: c.payload?.title || c.topic || `${c.category} content`,
-            type: c.category,
-            subject: c.subjectName || 'General',
-            uploadDate: c.createdAt,
-            status: c.isActive ? 'Published' : 'Draft',
-            visibility: batch ? batch.name : 'All batches',
-            url: c.payload?.url,
-          };
-        })
-      );
+      setContent(toContentItems(contentRes.data.content, batchesRes.data.batches));
 
+      if (failed.length) {
+        setError(`Some data couldn't be loaded (${failed.join(', ')}). Check your connection and retry.`);
+      }
       setIsLoading(false);
   };
 
@@ -297,19 +319,25 @@ export function DataProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  // Content changes only re-read the content list, not every collection.
+  const refreshContent = async () => {
+    const res = await adminApi.get<{ data: { content: any[] } }>('/content');
+    setContent(toContentItems(res.data.content, batches));
+  };
+
   const createContent: DataContextType['createContent'] = async (data) => {
     await adminApi.post('/content', data);
-    await loadAll();
+    await refreshContent();
   };
 
   const updateContent: DataContextType['updateContent'] = async (id, updates) => {
     await adminApi.put(`/content/${id}`, updates);
-    await loadAll();
+    await refreshContent();
   };
 
   const deleteContent: DataContextType['deleteContent'] = async (id) => {
     await adminApi.delete(`/content/${id}`);
-    await loadAll();
+    setContent((prev) => prev.filter((c) => c.id !== id));
   };
 
   const uploadContentFile: DataContextType['uploadContentFile'] = async (file) => {
@@ -411,12 +439,26 @@ export function DataProvider({ children }: { children: ReactNode }) {
     return calculations.calculateRiskLevel(gpa, attendance);
   };
   
-  const getStudentTrend = (studentId: string) => {
-    // For now, return a calculated trend based on current vs previous period
-    // In a real system, this would compare historical data
-    const gpa = getStudentGPA(studentId);
-    const previousGPA = gpa - (Math.random() * 0.5 - 0.25); // Mock previous GPA
-    return calculations.calculateTrend(gpa, previousGPA);
+  // Real trend: the student's average score on their more recent graded
+  // assessments vs. their earlier ones. Neutral until there are at least
+  // two graded assessments to compare.
+  const getStudentTrend = (studentId: string): 'up' | 'down' | 'neutral' => {
+    const assessmentById = new Map(assessments.map((a) => [a.id, a]));
+    const graded = assessmentMarks
+      .filter((m) => m.studentId === studentId && assessmentById.has(m.assessmentId))
+      .map((m) => {
+        const a = assessmentById.get(m.assessmentId)!;
+        return { date: a.date, pct: a.totalMarks ? (m.marksObtained / a.totalMarks) * 100 : 0 };
+      })
+      .sort((x, y) => x.date.localeCompare(y.date));
+    if (graded.length < 2) return 'neutral';
+    const half = Math.floor(graded.length / 2);
+    const avg = (xs: { pct: number }[]) => xs.reduce((sum, x) => sum + x.pct, 0) / xs.length;
+    const earlier = avg(graded.slice(0, half));
+    const later = avg(graded.slice(half));
+    if (later - earlier >= 2) return 'up';
+    if (earlier - later >= 2) return 'down';
+    return 'neutral';
   };
   
   const getStudentAcademicTags = (studentId: string) => {
@@ -530,9 +572,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
   };
 
   const createStudent: DataContextType['createStudent'] = async (data) => {
-    const res = await adminApi.post<{ data: { student: Student } }>('/students', data);
+    const res = await adminApi.post<{ data: { student: Student; credentials?: { email: string; temporaryPassword: string } } }>('/students', data);
     const student = res.data.student;
     setStudents(prev => [student, ...prev]);
+    const creds = res.data.credentials;
+    if (creds) setIssuedCredentials((prev) => [...prev, { role: 'student', name: student.name, email: creds.email, temporaryPassword: creds.temporaryPassword }]);
     return student;
   };
 
@@ -545,13 +589,28 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   const deleteStudentRecord: DataContextType['deleteStudentRecord'] = async (id) => {
     await adminApi.delete(`/students/${id}`);
+    // The server also removed this student's marks and attendance.
     setStudents(prev => prev.filter(s => s.id !== id));
+    setAssessmentMarks(prev => prev.filter(m => m.studentId !== id));
+    setAttendanceRecords(prev => prev.filter(r => r.studentId !== id));
+  };
+
+  const setStudentRiskFlag: DataContextType['setStudentRiskFlag'] = async (id, flagged) => {
+    const res = await adminApi.patch<{ data: { manualRiskFlag: boolean } }>(`/students/${id}/risk-flag`, { flagged });
+    setStudents(prev => prev.map(s => (s.id === id ? { ...s, manualRiskFlag: res.data.manualRiskFlag } : s)));
   };
 
   const createFaculty: DataContextType['createFaculty'] = async (data) => {
-    const res = await adminApi.post<{ data: { faculty: Faculty } }>('/faculty', data);
+    const res = await adminApi.post<{ data: { faculty: Faculty; credentials?: { email: string; temporaryPassword: string } } }>('/faculty', data);
     const facultyMember = res.data.faculty;
     setFaculty(prev => [facultyMember, ...prev]);
+    const creds = res.data.credentials;
+    if (creds) setIssuedCredentials((prev) => [...prev, { role: 'faculty', name: facultyMember.name, email: creds.email, temporaryPassword: creds.temporaryPassword }]);
+    // Subject/batch selections become real assignments on the server.
+    if (data.subjectIds?.length && data.batchIds?.length) {
+      const assignments = await adminApi.get<{ data: { subjectAssignments: SubjectAssignment[] } }>('/data/subject-assignments');
+      setSubjectAssignments(assignments.data.subjectAssignments);
+    }
     return facultyMember;
   };
 
@@ -564,7 +623,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   const deleteFacultyRecord: DataContextType['deleteFacultyRecord'] = async (id) => {
     await adminApi.delete(`/faculty/${id}`);
+    // The server also removed this faculty member's assignments and classes.
     setFaculty(prev => prev.filter(f => f.id !== id));
+    setSubjectAssignments(prev => prev.filter(a => a.facultyId !== id));
+    setTimetableEntries(prev => prev.filter(e => e.facultyId !== id));
   };
 
   const createSubjectAssignment: DataContextType['createSubjectAssignment'] = async (data) => {
@@ -601,6 +663,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const value: DataContextType = {
     isLoading,
     error,
+    issuedCredentials,
+    clearIssuedCredentials,
 
     // Core entities
     institution,
@@ -690,6 +754,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     createStudent,
     updateStudentRecord,
     deleteStudentRecord,
+    setStudentRiskFlag,
     createFaculty,
     updateFacultyRecord,
     deleteFacultyRecord,

@@ -22,9 +22,9 @@ const validateCreateJoiningLink = [
 ];
 
 const validateJoinSubmit = [
-  body("password")
-    .isLength({ min: 6 })
-    .withMessage("Password must be at least 6 characters."),
+  // Strength policy (length, letter + digit) is enforced in the controller
+  // via utils/passwordPolicy, the same rule as change-password.
+  body("password").isString().withMessage("Password is required."),
   body("personalEmail").optional({ checkFalsy: true }).trim().isEmail().withMessage("Invalid email address."),
   body("phone")
     .optional({ checkFalsy: true })

@@ -5,6 +5,8 @@ import { MetricCard } from "../../../components/shared/MetricCard";
 import { StatusBadge } from "../../../components/shared/StatusBadge";
 import type { Institution, Plan } from "../../../types/domain";
 import type { InstitutionsFeature, InstitutionsTab, InstitutionsTabId } from "../types";
+import { formatDateOnly, formatDateTime } from "../../../utils/formatDate";
+import { formatStorageMb } from "../../../utils/formatStorage";
 
 interface InstitutionsViewProps {
   plans: Plan[];
@@ -240,12 +242,12 @@ export function InstitutionsView({
                     </div>
                     <div>
                       <div className="text-[12px] text-[#6b7280] mb-1">Created Date</div>
-                      <div className="text-[13px] text-[#1f2937]">{currentInstitution.createdDate}</div>
+                      <div className="text-[13px] text-[#1f2937]">{formatDateOnly(currentInstitution.createdDate)}</div>
                     </div>
                     <div>
                       <div className="text-[12px] text-[#6b7280] mb-1">Last Modified</div>
                       <div className="text-[13px] text-[#1f2937]">
-                        {currentInstitution.lastModified} by {currentInstitution.modifiedBy}
+                        {formatDateTime(currentInstitution.lastModified)} by {currentInstitution.modifiedBy}
                       </div>
                     </div>
                   </div>
@@ -360,10 +362,10 @@ export function InstitutionsView({
                 >
                   <div className="flex items-center justify-between mb-1">
                     <span className="text-[14px] text-[#1f2937] font-semibold">{plan.name}</span>
-                    <span className="text-[14px] text-[#1e40af] font-semibold">${(plan.price / 100).toLocaleString()}/mo</span>
+                    <span className="text-[14px] text-[#1e40af] font-semibold">${plan.price.toLocaleString()}/mo</span>
                   </div>
                   <div className="text-[12px] text-[#6b7280]">
-                    {plan.userLimit.toLocaleString()} users • {plan.storageLimit} GB storage • {plan.features.length} features
+                    {plan.userLimit.toLocaleString()} users • {formatStorageMb(plan.storageLimit)} storage • {plan.features.length} features
                   </div>
                 </button>
               ))}

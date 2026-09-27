@@ -4,6 +4,7 @@ const { protect, requireAdmin } = require("../middleware/authMiddleware");
 const ctrl = require("../controllers/adminDataController");
 const analyticsCtrl = require("../controllers/adminAnalyticsController");
 const benchmarkCtrl = require("../controllers/globalBenchmarkController");
+const { aiLimiter } = require("../middleware/rateLimits");
 
 // Every route here requires a valid admin or super_admin session
 router.use(protect, requireAdmin);
@@ -11,7 +12,7 @@ router.use(protect, requireAdmin);
 // ── Institution profile (singular) ──────────────────────────
 router.get("/institution", ctrl.getInstitution);
 router.get("/recent-activity", ctrl.getRecentActivity);
-router.post("/analytics-insights", analyticsCtrl.getAnalyticsInsights);
+router.post("/analytics-insights", aiLimiter, analyticsCtrl.getAnalyticsInsights);
 router.get("/global-benchmark", benchmarkCtrl.getGlobalBenchmark);
 
 // ── Academic structure ───────────────────────────────────────

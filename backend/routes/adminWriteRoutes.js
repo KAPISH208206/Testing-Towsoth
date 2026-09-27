@@ -5,6 +5,8 @@ const { protect, requireAdmin } = require("../middleware/authMiddleware");
 const ctrl = require("../controllers/adminWriteController");
 const contentCtrl = require("../controllers/contentManagementController");
 const joiningLinkCtrl = require("../controllers/joiningLinkController");
+const brandingCtrl = require("../controllers/brandingController");
+const institutionProfileCtrl = require("../controllers/institutionProfileController");
 const { validateCreateJoiningLink } = require("../validators/joiningLinkValidator");
 
 // Content files (lecture notes PDFs, lecture videos) — 50MB cap, broad
@@ -23,6 +25,11 @@ const uploadContentAsset = multer({
 
 // Every route here requires a valid admin or super_admin session
 router.use(protect, requireAdmin);
+
+// ── Institution branding (own institution) ─────────────────
+router.put("/institution/branding", brandingCtrl.updateBranding);
+// ── Academic policy (own institution): grading scale, pass mark, attendance ──
+router.put("/institution/academic-policy", institutionProfileCtrl.updateAcademicPolicy);
 
 // ── Streams ──────────────────────────────────────────────────
 router.post("/streams", ctrl.createStream);

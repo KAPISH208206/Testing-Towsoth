@@ -39,13 +39,13 @@ export function FacultyManagement() {
   const rangeStart = filteredRows.length === 0 ? 0 : (safePage - 1) * PAGE_SIZE + 1;
   const rangeEnd = Math.min(safePage * PAGE_SIZE, filteredRows.length);
 
-  const columns = [
+  const columns: Array<{ key: keyof (typeof paginatedRows)[number] & string; label: string; width?: string; align?: 'left' | 'center' | 'right' }> = [
     { key: 'empId', label: 'Employee ID', width: '120px' },
     { key: 'name', label: 'Faculty Name', width: '200px' },
     { key: 'department', label: 'Department', width: '150px' },
     { key: 'subjects', label: 'Subjects', width: '250px' },
-    { key: 'batches', label: 'Batches', width: '80px', align: 'center' as const },
-    { key: 'load', label: 'Teaching Load', width: '120px', align: 'center' as const },
+    { key: 'batches', label: 'Batches', width: '80px', align: 'center' },
+    { key: 'load', label: 'Teaching Load', width: '120px', align: 'center' },
     { key: 'status', label: 'Status', width: '100px' },
   ];
 

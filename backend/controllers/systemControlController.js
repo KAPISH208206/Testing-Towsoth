@@ -1,7 +1,7 @@
 const mongoose = require("mongoose");
 const SystemSettings = require("../models/SystemSettings");
 const { getSystemState, setSystemState } = require("../utils/systemState");
-const { sendSuccess, sendError } = require("../utils/apiResponse");
+const { sendSuccess, sendError, sendServerError } = require("../utils/apiResponse");
 const { recordAudit } = require("../utils/auditLogger");
 
 const getOrCreateSettings = async () => {
@@ -26,7 +26,7 @@ const getSystemStatus = async (req, res) => {
       database: dbState === 1 ? "connected" : "disconnected",
     });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -54,7 +54,7 @@ const setFreeze = async (req, res) => {
 
     return sendSuccess(res, 200, freeze ? "Platform frozen" : "Platform unfrozen", { isFrozen: settings.isFrozen });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -83,7 +83,7 @@ const setKillSwitch = async (req, res) => {
 
     return sendSuccess(res, 200, activate ? "Kill switch activated" : "Kill switch deactivated", { isKilled: settings.isKilled });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -96,7 +96,7 @@ const getPlatformSettings = async (req, res) => {
       defaultTrialDays: settings.defaultTrialDays,
     });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -125,7 +125,7 @@ const updatePlatformSettings = async (req, res) => {
       defaultTrialDays: settings.defaultTrialDays,
     });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 

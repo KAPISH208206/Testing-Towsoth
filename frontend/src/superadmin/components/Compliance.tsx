@@ -1,6 +1,7 @@
 import { Shield, FileText, Download, Search, CheckCircle2, Database, Lock } from "lucide-react";
 import { useEffect, useState } from "react";
 import { superAdminApi } from "../services/apiClient";
+import { toCsv } from "../../services/csv";
 
 interface ApiResponse<T> { success: boolean; data: T }
 interface AuditLogEntry {
@@ -57,7 +58,7 @@ export function Compliance() {
     if (filteredLogs.length === 0) return;
     const headers = ["Timestamp", "User", "Role", "Action", "Resource", "Details", "Status"];
     const rows = filteredLogs.map((l) => [l.timestamp, l.user, l.role, l.action, l.resource, l.details, l.status]);
-    const csv = [headers, ...rows].map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
+    const csv = toCsv([headers, ...rows]);
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");

@@ -1,7 +1,8 @@
 import { Header } from "../shared/components/Header";
 import { Sidebar } from "../shared/components/Sidebar";
 import { FocusModeIndicator } from "../shared/components/FocusModeIndicator";
-import { navigationConfig } from "../config/navigationConfig";
+import { studentNavigation } from "../config/navigationConfig";
+import { useInstitutionProfile } from "../../services/institutionProfile";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useState } from "react";
 import { getPageFromPath, getPathFromPage } from "../routes/pageRoutes";
@@ -18,6 +19,7 @@ export function StudentLayout() {
   const location = useLocation();
   const navigate = useNavigate();
   const { preferences } = usePreferences();
+  const { profile } = useInstitutionProfile();
   const currentPage = getPageFromPath(location.pathname);
 
   useThemeSync(preferences.theme);
@@ -56,7 +58,7 @@ export function StudentLayout() {
               onToggle={() => setSidebarCollapsed(!sidebarCollapsed)}
               mobileOpen={mobileSidebarOpen}
               onMobileClose={() => setMobileSidebarOpen(false)}
-              navigationItems={navigationConfig.student}
+              navigationItems={studentNavigation(profile.template)}
             />
           </div>
         )}

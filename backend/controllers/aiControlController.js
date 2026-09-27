@@ -1,6 +1,7 @@
 const AIUsageLog = require("../models/AIUsageLog");
 const Institution = require("../models/Institution");
-const { sendSuccess, sendError } = require("../utils/apiResponse");
+const { sendSuccess, sendError, sendServerError } = require("../utils/apiResponse");
+const { AI_MODEL } = require("../utils/aiModel");
 
 const MODULE_INFO = {
   "faculty-ai-assistant": {
@@ -23,7 +24,7 @@ const MODULE_INFO = {
 // GET /api/super-admin/ai-usage
 // Real replacement for AIControlCenter.tsx's fabricated "5 AI Modules,
 // 7.0M requests, GPT-4o / Gemini Pro" content. This platform only
-// integrates one AI provider (Anthropic, via claude-sonnet-4-5) across
+// integrates one AI provider (Anthropic, model from utils/aiModel.js) across
 // exactly three real features — no OpenAI or Google model is used
 // anywhere in this codebase, and no bias-detection or PII-filtering
 // system exists to report on.
@@ -46,7 +47,7 @@ const getAIUsage = async (req, res) => {
         id,
         name: info.name,
         description: info.description,
-        model: "claude-sonnet-4-5",
+        model: AI_MODEL,
         provider: "Anthropic",
         gatedBy: info.gatedBy,
         totalRequests: counts?.total ?? 0,
@@ -61,7 +62,7 @@ const getAIUsage = async (req, res) => {
       modules,
     });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 

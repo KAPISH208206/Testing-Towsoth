@@ -5,6 +5,8 @@ export interface DailyPoints {
   totalPoints: number;
   breakdown: { study: number; assignment: number; test: number; personal: number };
   studyHours: number;
+  /** Only on /planner/points/today: tasks completed today. */
+  tasksCompleted?: number;
 }
 
 interface ApiResponse<T> { success: boolean; data: T; }
@@ -26,9 +28,9 @@ export async function getWeeklyPoints(): Promise<{ total: number; average: numbe
   };
 }
 
-export async function saveDailyPoints(points: number, tasksCompleted: number): Promise<void> {
-  const today = new Date().toISOString().split("T")[0];
-  await api.post("/planner/points", { date: today, points, studyHours: tasksCompleted * 0.5 });
+/** Logs study hours for today (points are awarded server-side on task completion). */
+export async function logStudyHours(studyHours: number): Promise<void> {
+  await api.post("/planner/points", { studyHours });
 }
 
 export async function getRevisionItems() {

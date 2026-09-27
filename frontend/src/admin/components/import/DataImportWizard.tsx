@@ -2,8 +2,9 @@ import { useState } from 'react';
 import { X, Upload, FileSpreadsheet, Users, UserCog, Briefcase, CheckCircle, AlertCircle, Download, ArrowRight, ArrowLeft, RefreshCw, FileText } from 'lucide-react';
 import { useToast } from '../../contexts/ToastContext';
 import { useData } from '../../contexts/DataContext';
+import { useEscapeKey } from '../../hooks/useEscapeKey';
 
-type DataType = 'students' | 'faculty' | 'staff' | 'academic';
+export type DataType = 'students' | 'faculty' | 'staff' | 'academic';
 type ImportStatus = 'idle' | 'uploading' | 'mapping' | 'validating' | 'previewing' | 'importing' | 'complete' | 'error';
 
 interface DataImportWizardProps {
@@ -31,6 +32,64 @@ interface ValidationError {
   severity: 'error' | 'warning';
 }
 
+/**
+ * RFC 4180 CSV parsing: quoted fields (with commas, quotes and newlines
+ * inside), CRLF or LF line endings, and a leading UTF-8 BOM from Excel.
+ */
+export function parseCsv(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = '';
+  let inQuotes = false;
+  const src = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (inQuotes) {
+      if (c === '"') {
+        if (src[i + 1] === '"') { field += '"'; i++; } else inQuotes = false;
+      } else field += c;
+    } else if (c === '"') inQuotes = true;
+    else if (c === ',') { row.push(field); field = ''; }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && src[i + 1] === '\n') i++;
+      row.push(field); field = '';
+      if (row.some((v) => v.trim() !== '')) rows.push(row);
+      row = [];
+    } else field += c;
+  }
+  row.push(field);
+  if (row.some((v) => v.trim() !== '')) rows.push(row);
+  return rows;
+}
+
+const MAX_IMPORT_ROWS = 2000;
+
+export const IMPORT_TEMPLATES: Record<DataType, string> = {
+    // Headers match the field labels below, so columns map automatically.
+    // Stream and Batch must be the exact names of existing records.
+    students: `Student ID,Name,Email,Phone,Stream,Batch,Section,Roll Number,Year
+STU001,Example Student,student@example.com,9876543210,Computer Science,CSE 2026 A,A,CS001,1`,
+    faculty: `Faculty ID,Name,Email,Department,Subjects
+FAC001,Example Faculty,faculty@example.com,Computer Science,"Data Structures, Algorithms"`,
+    staff: `Staff ID,Name,Email,Role,Department
+STF001,Example Staff,staff@example.com,Office Clerk,Administration`,
+    academic: `Stream Code,Stream Name,Batch Name,Academic Year
+CS,Computer Science,CSE 2026 A,2026-27`
+};
+
+/** Triggers a browser download of the CSV template for one data type. */
+export function downloadImportTemplate(type: DataType) {
+  const blob = new Blob([IMPORT_TEMPLATES[type]], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${type}_template.csv`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
 interface ImportRowResult {
   type: DataType;
   row: number;
@@ -41,7 +100,7 @@ interface ImportRowResult {
 
 export function DataImportWizard({ isOpen, onClose, onSuccess }: DataImportWizardProps) {
   const { success, error: showError } = useToast();
-  const { streams, batches, createStudent, createFaculty, createStaff } = useData();
+  const { streams, batches, createStudent, createFaculty, createStaff, createStream, createBatch } = useData();
   const [currentStep, setCurrentStep] = useState(1);
   const [selectedDataTypes, setSelectedDataTypes] = useState<DataType[]>([]);
   const [uploadedFiles, setUploadedFiles] = useState<UploadedFile[]>([]);
@@ -51,6 +110,7 @@ export function DataImportWizard({ isOpen, onClose, onSuccess }: DataImportWizar
   const [importProgress, setImportProgress] = useState(0);
   const [importResults, setImportResults] = useState<ImportRowResult[]>([]);
 
+  useEscapeKey(isOpen, onClose);
   if (!isOpen) return null;
 
   const dataTypeOptions = [
@@ -138,53 +198,40 @@ export function DataImportWizard({ isOpen, onClose, onSuccess }: DataImportWizar
 
   // Download sample template
   const downloadTemplate = (type: DataType) => {
-    const templates = {
-      students: `student_id,name,email,phone,branch,year,section,batch,roll_no
-STU001,John Doe,john.doe@example.com,9876543210,Computer Science,2024,A,2024-CS-A,CS001
-STU002,Jane Smith,jane.smith@example.com,9876543211,Electronics,2024,B,2024-ECE-B,ECE002`,
-      faculty: `faculty_id,name,email,department,subjects
-FAC001,Dr. Rajesh Kumar,rajesh.kumar@example.com,Computer Science,"Data Structures, Algorithms"
-FAC002,Prof. Priya Sharma,priya.sharma@example.com,Electronics,"Circuit Design, Signals"`,
-      staff: `staff_id,name,email,role,department
-STF001,Admin Raj,admin.raj@example.com,Administrator,Administration
-STF002,Clerk Kumar,clerk.kumar@example.com,Office Clerk,Accounts`,
-      academic: `stream_code,stream_name,batch_name,academic_year
-CS,Computer Science,2024-CS-A,2024-2025
-ECE,Electronics,2024-ECE-B,2024-2025`
-    };
-
-    const content = templates[type];
-    const blob = new Blob([content], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${type}_template.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    downloadImportTemplate(type);
     success(`Template downloaded for ${type}`);
   };
 
   // Handle file upload
   const handleFileUpload = (type: DataType, file: File) => {
-    if (!file.name.endsWith('.csv') && !file.name.endsWith('.xlsx')) {
-      showError('Please upload a CSV or Excel file');
+    if (!file.name.toLowerCase().endsWith('.csv')) {
+      showError('Please upload a .csv file. In Excel or Google Sheets use File → Save As / Download → CSV.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      showError('That file is larger than 5 MB. Split it into smaller files.');
       return;
     }
 
     const reader = new FileReader();
+    reader.onerror = () => showError(`Couldn't read ${file.name}.`);
     reader.onload = (e) => {
-      const text = e.target?.result as string;
-      const rows = text.split('\n').filter(row => row.trim());
-      const headers = rows[0].split(',').map(h => h.trim());
-      const data = rows.slice(1).map(row => {
-        const values = row.split(',');
-        return headers.reduce<Record<string, string>>((obj, header, idx) => {
+      const rows = parseCsv(String(e.target?.result ?? ''));
+      if (rows.length < 2) {
+        showError(`${file.name} has no data rows below the header row.`);
+        return;
+      }
+      if (rows.length - 1 > MAX_IMPORT_ROWS) {
+        showError(`${file.name} has ${rows.length - 1} rows — the limit is ${MAX_IMPORT_ROWS} per file.`);
+        return;
+      }
+      const headers = rows[0].map(h => h.trim());
+      const data = rows.slice(1).map(values =>
+        headers.reduce<Record<string, string>>((obj, header, idx) => {
           obj[header] = values[idx]?.trim() || '';
           return obj;
-        }, {});
-      });
+        }, {})
+      );
 
       setUploadedFiles(prev => {
         const filtered = prev.filter(f => f.type !== type);
@@ -286,7 +333,7 @@ ECE,Electronics,2024-ECE-B,2024-2025`
     return value === undefined || value === null ? '' : String(value).trim();
   };
 
-  const importStudentsFile = async (file: UploadedFile, mappings: ColumnMapping[], results: ImportRowResult[]) => {
+  const importStudentsFile = async (file: UploadedFile, mappings: ColumnMapping[], results: ImportRowResult[], lookup: { streams: typeof streams; batches: typeof batches }) => {
     for (let i = 0; i < (file.data || []).length; i++) {
       const row = file.data![i];
       const name = getMappedValue(row, mappings, 'name');
@@ -300,12 +347,12 @@ ECE,Electronics,2024-ECE-B,2024-2025`
         results.push({ type: 'students', row: i + 1, identifier: name || `Row ${i + 1}`, ok: false, reason: 'Missing name or roll number' });
         continue;
       }
-      const batch = batches.find((b) => b.name.toLowerCase() === batchName.toLowerCase());
+      const batch = lookup.batches.find((b) => b.name.toLowerCase() === batchName.toLowerCase());
       if (!batch) {
         results.push({ type: 'students', row: i + 1, identifier: name, ok: false, reason: `Batch "${batchName}" not found` });
         continue;
       }
-      const stream = streams.find((s) => s.name.toLowerCase() === streamName.toLowerCase()) || streams.find((s) => s.id === batch.streamId);
+      const stream = lookup.streams.find((s) => s.name.toLowerCase() === streamName.toLowerCase()) || lookup.streams.find((s) => s.id === batch.streamId);
       if (!stream) {
         results.push({ type: 'students', row: i + 1, identifier: name, ok: false, reason: `Stream "${streamName}" not found` });
         continue;
@@ -315,6 +362,34 @@ ECE,Electronics,2024-ECE-B,2024-2025`
         results.push({ type: 'students', row: i + 1, identifier: name, ok: true });
       } catch (err) {
         results.push({ type: 'students', row: i + 1, identifier: name, ok: false, reason: err instanceof Error ? err.message : 'Failed to create' });
+      }
+    }
+  };
+
+  const importAcademicFile = async (file: UploadedFile, mappings: ColumnMapping[], results: ImportRowResult[], lookup: { streams: typeof streams; batches: typeof batches }) => {
+    for (let i = 0; i < (file.data || []).length; i++) {
+      const row = file.data![i];
+      const code = getMappedValue(row, mappings, 'streamCode');
+      const name = getMappedValue(row, mappings, 'streamName');
+      const batchName = getMappedValue(row, mappings, 'batchName');
+      const academicYear = getMappedValue(row, mappings, 'academicYear');
+      if (!code || !name) {
+        results.push({ type: 'academic', row: i + 1, identifier: name || code || `Row ${i + 1}`, ok: false, reason: 'Missing stream code or name' });
+        continue;
+      }
+      try {
+        let stream = lookup.streams.find((s) => s.code.toLowerCase() === code.toLowerCase());
+        if (!stream) {
+          stream = await createStream({ name, code });
+          lookup.streams.push(stream);
+        }
+        if (batchName) {
+          const exists = lookup.batches.some((b) => b.streamId === stream!.id && b.name.toLowerCase() === batchName.toLowerCase());
+          if (!exists) lookup.batches.push(await createBatch({ name: batchName, streamId: stream.id, academicYear: academicYear || undefined }));
+        }
+        results.push({ type: 'academic', row: i + 1, identifier: batchName ? `${name} / ${batchName}` : name, ok: true });
+      } catch (err) {
+        results.push({ type: 'academic', row: i + 1, identifier: name, ok: false, reason: err instanceof Error ? err.message : 'Failed to create' });
       }
     }
   };
@@ -353,11 +428,8 @@ ECE,Electronics,2024-ECE-B,2024-2025`
         continue;
       }
       try {
-        // Note: the real createStaff endpoint doesn't accept a role field
-        // yet (a separate, pre-existing backend gap) — any "role" column
-        // in the CSV isn't applied here, matching what the backend
-        // actually supports rather than silently claiming it worked.
-        await createStaff({ name, email, employeeId: employeeId || undefined, department: department || undefined });
+        const role = getMappedValue(row, mappings, 'role');
+        await createStaff({ name, email, employeeId: employeeId || undefined, department: department || undefined, role: role || undefined });
         results.push({ type: 'staff', row: i + 1, identifier: name, ok: true });
       } catch (err) {
         results.push({ type: 'staff', row: i + 1, identifier: name, ok: false, reason: err instanceof Error ? err.message : 'Failed to create' });
@@ -370,13 +442,17 @@ ECE,Electronics,2024-ECE-B,2024-2025`
     setImportProgress(0);
     const results: ImportRowResult[] = [];
 
-    const importableFiles = uploadedFiles.filter((f) => f.type !== 'academic');
-    const skippedAcademic = uploadedFiles.some((f) => f.type === 'academic');
+    // Academic structure first, so batches it creates are available to the
+    // student rows in the same import.
+    const order: DataType[] = ['academic', 'students', 'faculty', 'staff'];
+    const importableFiles = [...uploadedFiles].sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type));
+    const lookup = { streams: [...streams], batches: [...batches] };
 
     for (let i = 0; i < importableFiles.length; i++) {
       const file = importableFiles[i];
       const mappings = columnMappings[file.type] || [];
-      if (file.type === 'students') await importStudentsFile(file, mappings, results);
+      if (file.type === 'academic') await importAcademicFile(file, mappings, results, lookup);
+      else if (file.type === 'students') await importStudentsFile(file, mappings, results, lookup);
       else if (file.type === 'faculty') await importFacultyFile(file, mappings, results);
       else if (file.type === 'staff') await importStaffFile(file, mappings, results);
       setImportProgress(((i + 1) / importableFiles.length) * 100);
@@ -386,9 +462,6 @@ ECE,Electronics,2024-ECE-B,2024-2025`
     setImportStatus('complete');
 
     const failCount = results.filter((r) => !r.ok).length;
-    if (skippedAcademic) {
-      showError('Academic structure (streams/batches) import isn\'t supported yet — that file was skipped.');
-    }
     if (failCount === 0 && results.length > 0) {
       success(`Imported ${results.length} record(s) successfully.`);
     } else if (results.length > 0) {
@@ -410,7 +483,7 @@ ECE,Electronics,2024-ECE-B,2024-2025`
       case 2:
         return uploadedFiles.length === selectedDataTypes.length;
       case 3:
-        return selectedDataTypes.every(type => columnMappings[type]?.length > 0);
+        return selectedDataTypes.every(type => (columnMappings[type]?.length ?? 0) > 0);
       case 4:
         return validationErrors.filter(e => e.severity === 'error').length === 0;
       default:
@@ -469,7 +542,7 @@ ECE,Electronics,2024-ECE-B,2024-2025`
         {/* Progress Indicator */}
         <div className="px-4 sm:px-6 pt-3 sm:pt-4 pb-4 border-b border-[#e5e7eb]">
           <div className="flex items-center gap-1">
-            {steps.map((step, index) => (
+            {steps.map((_step, index) => (
               <div key={index} className="flex items-center flex-1">
                 <div className={`flex-1 h-1.5 transition-colors ${
                   index + 1 <= currentStep
@@ -594,10 +667,10 @@ ECE,Electronics,2024-ECE-B,2024-2025`
                         <div>
                           <FileSpreadsheet className="w-12 h-12 text-[#9ca3af] mx-auto mb-3" />
                           <p className="text-[13px] text-[#111827] mb-2">Drop file here or click to browse</p>
-                          <p className="text-[11px] text-[#6b7280] mb-4">CSV or Excel (.xlsx) files only</p>
+                          <p className="text-[11px] text-[#6b7280] mb-4">CSV files only (Excel: File → Save As → CSV)</p>
                           <input
                             type="file"
-                            accept=".csv,.xlsx"
+                            accept=".csv,text/csv"
                             onChange={(e) => {
                               const file = e.target.files?.[0];
                               if (file) handleFileUpload(type, file);

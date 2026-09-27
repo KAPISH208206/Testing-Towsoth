@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { AlertTriangle, Sparkles } from 'lucide-react';
 import { useData } from '../../contexts/DataContext';
 import { adminApi } from '../../services/apiClient';
+import { toCsv } from '../../../services/csv';
+import { averageOf, formatMetric } from '../../utils/calculations';
 
 // A student needs at least this % of an assessment's total marks to count
 // as a pass — no passing-threshold field exists on Assessment yet, so
@@ -13,23 +15,22 @@ export function Analytics() {
   const { students, batches, subjects, assessments, assessmentMarks, getStudentGPA, getStudentAttendance, getStudentRiskLevel } = useData();
 
   const [aiInsights, setAiInsights] = useState<string[]>([]);
-  const [insightsLoading, setInsightsLoading] = useState(true);
+  const [insightsLoading, setInsightsLoading] = useState(false);
+  const [insightsGeneratedAt, setInsightsGeneratedAt] = useState<Date | null>(null);
   const [insightsError, setInsightsError] = useState<string | null>(null);
 
   // Institutional KPIs — real averages across every real student.
   const { institutionalGPA, avgAttendance, highRiskCount, mediumRiskCount } = useMemo(() => {
-    if (students.length === 0) return { institutionalGPA: 0, avgAttendance: 0, highRiskCount: 0, mediumRiskCount: 0 };
-    let gpaSum = 0, attSum = 0, high = 0, medium = 0;
+    // Averages cover only students with graded work / marked attendance.
+    let high = 0, medium = 0;
     for (const s of students) {
-      gpaSum += getStudentGPA(s.id);
-      attSum += getStudentAttendance(s.id);
       const risk = getStudentRiskLevel(s.id);
       if (risk === 'High') high++;
       if (risk === 'Medium') medium++;
     }
     return {
-      institutionalGPA: gpaSum / students.length,
-      avgAttendance: attSum / students.length,
+      institutionalGPA: averageOf(students.map((s) => getStudentGPA(s.id))),
+      avgAttendance: averageOf(students.map((s) => getStudentAttendance(s.id))),
       highRiskCount: high,
       mediumRiskCount: medium,
     };
@@ -56,10 +57,8 @@ export function Analytics() {
     () =>
       batches.map((batch) => {
         const batchStudents = students.filter((s) => s.batchId === batch.id);
-        const gpa = batchStudents.length ? batchStudents.reduce((sum, s) => sum + getStudentGPA(s.id), 0) / batchStudents.length : 0;
-        const attendance = batchStudents.length
-          ? batchStudents.reduce((sum, s) => sum + getStudentAttendance(s.id), 0) / batchStudents.length
-          : 0;
+        const gpa = averageOf(batchStudents.map((s) => getStudentGPA(s.id)));
+        const attendance = averageOf(batchStudents.map((s) => getStudentAttendance(s.id)));
         return { id: batch.id, name: batch.name, gpa, attendance, studentCount: batchStudents.length };
       }),
     [batches, students, getStudentGPA, getStudentAttendance]
@@ -101,9 +100,10 @@ export function Analytics() {
     [subjects, students, batches, assessments, assessmentMarks]
   );
 
-  useEffect(() => {
-    let cancelled = false;
+  // On demand only: every generation is a paid AI call (and rate-limited per user).
+  const generateInsights = () => {
     setInsightsLoading(true);
+    setInsightsError(null);
     adminApi
       .post<{ data: { insights: string[] } }>('/data/analytics-insights', {
         totalStudents: students.length,
@@ -115,19 +115,16 @@ export function Analytics() {
           .map((s) => ({ name: s.name, avgScore: s.avgScore as number, passRate: s.passRate as number })),
       })
       .then((res) => {
-        if (!cancelled) setAiInsights(res.data.insights);
+        setAiInsights(res.data.insights);
+        setInsightsGeneratedAt(new Date());
       })
       .catch((err) => {
-        if (!cancelled) setInsightsError(err instanceof Error ? err.message : 'Failed to generate insights.');
+        setInsightsError(err instanceof Error ? err.message : 'Failed to generate insights.');
       })
       .finally(() => {
-        if (!cancelled) setInsightsLoading(false);
+        setInsightsLoading(false);
       });
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [students.length, highRiskCount, mediumRiskCount]);
+  };
 
   const handleExport = () => {
     const headers = ['Subject', 'Code', 'Enrolled', 'Avg Score', 'Pass Rate'];
@@ -138,7 +135,7 @@ export function Analytics() {
       s.avgScore !== null ? `${s.avgScore.toFixed(1)}%` : 'No data',
       s.passRate !== null ? `${s.passRate.toFixed(1)}%` : 'No data',
     ]);
-    const csv = [headers, ...rows].map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const csv = toCsv([headers, ...rows]);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -162,11 +159,11 @@ export function Analytics() {
       <div className="grid grid-cols-3 gap-4 mb-6">
         <div className="bg-white border border-[#d1d5db] p-4">
           <p className="text-[11px] text-[#6b7280] uppercase tracking-wider mb-2">Institutional GPA</p>
-          <p className="text-[28px] text-[#111827]">{institutionalGPA.toFixed(2)}</p>
+          <p className="text-[28px] text-[#111827]">{formatMetric(institutionalGPA, 2)}</p>
         </div>
         <div className="bg-white border border-[#d1d5db] p-4">
           <p className="text-[11px] text-[#6b7280] uppercase tracking-wider mb-2">Avg. Attendance</p>
-          <p className="text-[28px] text-[#111827]">{avgAttendance.toFixed(1)}%</p>
+          <p className="text-[28px] text-[#111827]">{formatMetric(avgAttendance, 1, '%')}</p>
         </div>
         <div className="bg-white border border-[#d1d5db] p-4">
           <p className="text-[11px] text-[#6b7280] uppercase tracking-wider mb-2">Pass Rate</p>
@@ -188,15 +185,15 @@ export function Analytics() {
                 <div key={batch.id} className="border border-[#e5e7eb] p-4">
                   <div className="flex items-center justify-between mb-3">
                     <span className="text-[14px] text-[#111827]">{batch.name}</span>
-                    <span className="text-[13px] text-[#6b7280]">GPA: {batch.gpa.toFixed(1)} • {batch.studentCount} students</span>
+                    <span className="text-[13px] text-[#6b7280]">GPA: {formatMetric(batch.gpa)} • {batch.studentCount} students</span>
                   </div>
                   <div>
                     <div className="flex justify-between text-[11px] text-[#6b7280] mb-1">
                       <span>Attendance</span>
-                      <span>{batch.attendance.toFixed(1)}%</span>
+                      <span>{formatMetric(batch.attendance, 1, '%')}</span>
                     </div>
                     <div className="h-2 bg-[#e5e7eb]">
-                      <div className="h-full bg-[#3b82f6]" style={{ width: `${Math.min(100, batch.attendance)}%` }} />
+                      <div className="h-full bg-[#3b82f6]" style={{ width: `${Math.min(100, batch.attendance ?? 0)}%` }} />
                     </div>
                   </div>
                 </div>
@@ -207,14 +204,28 @@ export function Analytics() {
 
         {/* AI Insights — real, generated on-demand from the real numbers above */}
         <div className="bg-white border border-[#d1d5db] p-6">
-          <h2 className="text-[15px] text-[#111827] mb-4 flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-[#3b82f6]" />
-            AI Insights
-          </h2>
+          <div className="flex items-center justify-between gap-3 mb-4">
+            <h2 className="text-[15px] text-[#111827] flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-[#3b82f6]" />
+              AI Insights
+            </h2>
+            <button
+              onClick={generateInsights}
+              disabled={insightsLoading || students.length === 0}
+              className="px-3 py-1.5 text-[12px] border border-[#d1d5db] text-[#111827] hover:bg-[#f9fafb] disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {insightsLoading ? 'Generating…' : insightsGeneratedAt ? 'Regenerate' : 'Generate insights'}
+            </button>
+          </div>
           {insightsLoading && <p className="text-[13px] text-[#9ca3af]">Analyzing real institutional data…</p>}
-          {!insightsLoading && insightsError && <p className="text-[13px] text-[#dc2626]">{insightsError}</p>}
-          {!insightsLoading && !insightsError && aiInsights.length === 0 && (
-            <p className="text-[13px] text-[#9ca3af]">Not enough data yet to generate insights.</p>
+          {!insightsLoading && insightsError && <p role="alert" className="text-[13px] text-[#dc2626]">{insightsError}</p>}
+          {!insightsLoading && !insightsError && !insightsGeneratedAt && (
+            <p className="text-[13px] text-[#9ca3af]">
+              {students.length === 0 ? 'Add students first — there is nothing to analyze yet.' : 'Generate short, specific insights from the numbers on this page.'}
+            </p>
+          )}
+          {!insightsLoading && !insightsError && insightsGeneratedAt && aiInsights.length === 0 && (
+            <p className="text-[13px] text-[#9ca3af]">No insights were returned. Try again once more data is recorded.</p>
           )}
           {!insightsLoading && !insightsError && aiInsights.length > 0 && (
             <div className="space-y-4">

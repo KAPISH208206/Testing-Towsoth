@@ -7,6 +7,7 @@ import { StudentLayout } from "./layouts/StudentLayout";
 import { PageWrapper } from "./layouts/PageWrapper";
 import { ROUTES, STUDENT_ROUTE_SEGMENTS } from "./shared/config/routes";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { RequireFeature } from "./components/RequireFeature";
 import type { RoutePath } from "./shared/config/routes";
 
 const DashboardPage = lazy(() => import("@/features/dashboard/DashboardPage").then((module) => ({ default: module.DashboardPage })));
@@ -125,7 +126,9 @@ function AppContent() {
           element={(
             <Suspense fallback={suspenseFallback}>
               <PageWrapper className="px-0 pb-0">
-                <LeaderboardPage />
+                <RequireFeature feature="leaderboard">
+                  <LeaderboardPage />
+                </RequireFeature>
               </PageWrapper>
             </Suspense>
           )}
@@ -192,7 +195,7 @@ function AppContent() {
           path={STUDENT_ROUTE_SEGMENTS["tests-guidelines"]}
           element={(
             <Suspense fallback={suspenseFallback}>
-              <Navigate to="upcoming" replace />
+              <Navigate to="class-results" replace />
             </Suspense>
           )}
         />

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Activity, Building2, Users, GraduationCap, TrendingUp, AlertCircle } from "lucide-react";
+import { Building2, Users, GraduationCap, TrendingUp, AlertCircle } from "lucide-react";
 import { AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 import { superAdminApi } from "../services/apiClient";
 

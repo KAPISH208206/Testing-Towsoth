@@ -1,5 +1,6 @@
 import { Brain, Play, Zap, TrendingUp, Clock, ChevronRight, Target, BookOpen, Award, RefreshCw } from 'lucide-react';
 import { useState, useRef, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Skeleton } from '@/components/ui/skeleton';
 import { getLearningHubData } from '@/services/subjectService';
 import type { LearningHubData } from '@/services/subjectService';
@@ -10,26 +11,23 @@ interface LearningHubPageProps {
 }
 
 export function LearningHubPage({ onNavigate }: LearningHubPageProps) {
-  const [loadingAction, setLoadingAction] = useState<string | null>(null);
   const [hubData, setHubData] = useState<LearningHubData | null>(null);
   const [isLoadingData, setIsLoadingData] = useState(true);
+  const [loadError, setLoadError] = useState(false);
 
+  const navigate = useNavigate();
   const handleQuickAction = (action: string) => {
-    setLoadingAction(action);
-    setTimeout(() => {
-      setLoadingAction(null);
-      if (action === 'study') onNavigate?.('my-subjects');
-      if (action === 'practice') onNavigate?.('tests-guidelines');
-      if (action === 'revision') onNavigate?.('revision-plan');
-      if (action === 'mock') onNavigate?.('tests-guidelines');
-    }, 800);
+    if (action === 'study') onNavigate?.('my-subjects');
+    if (action === 'practice') navigate('/student/tests-guidelines/mistakes');
+    if (action === 'revision') onNavigate?.('revision-plan');
+    if (action === 'mock') navigate('/student/tests-guidelines/upcoming');
   };
 
-  const handleContinue = (_courseId: number) => {
+  const handleContinue = (_courseId?: string) => {
     onNavigate?.('my-subjects');
   };
 
-  const handleStartCourse = (_courseId: number) => {
+  const handleStartCourse = (_courseId?: string) => {
     onNavigate?.('my-subjects');
   };
 
@@ -46,6 +44,9 @@ export function LearningHubPage({ onNavigate }: LearningHubPageProps) {
         if (!isMounted) return;
         setHubData(data);
       })
+      .catch(() => {
+        if (isMounted) setLoadError(true);
+      })
       .finally(() => {
         if (!isMounted) return;
         setIsLoadingData(false);
@@ -56,12 +57,24 @@ export function LearningHubPage({ onNavigate }: LearningHubPageProps) {
     };
   }, []);
 
-  const aiSuggestion = hubData?.aiSuggestion;
+  const aiSuggestion = hubData?.suggestion;
   const continueLearning = hubData?.continueLearning ?? [];
   const recommendedForYou = hubData?.recommendedForYou ?? [];
   const revisionBoost = hubData?.revisionBoost ?? [];
   const practiceNow = hubData?.practiceNow ?? [];
   const quickResources = hubData?.quickResources ?? [];
+
+  if (!isLoadingData && (loadError || !aiSuggestion)) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-8" style={{ background: 'var(--bg-secondary)' }}>
+        <div className="text-center max-w-sm">
+          <p className="text-sm font-bold mb-2" style={{ color: 'var(--text-primary)' }}>Couldn't load your Learning Hub</p>
+          <p className="text-xs mb-4" style={{ color: 'var(--text-secondary)' }}>Check your connection and try again.</p>
+          <button onClick={() => window.location.reload()} className="px-4 py-2 text-xs font-bold uppercase" style={{ background: 'var(--accent-primary)', color: '#fff' }}>Retry</button>
+        </div>
+      </div>
+    );
+  }
 
   if (isLoadingData || !aiSuggestion) {
     return (
@@ -90,7 +103,7 @@ export function LearningHubPage({ onNavigate }: LearningHubPageProps) {
             <div className="flex items-center gap-3 mb-3">
               <Brain className="w-6 h-6 text-white" />
               <h2 className="text-sm font-bold uppercase tracking-wide text-white/80">
-                AI Study Suggestion
+                Suggested next step
               </h2>
             </div>
             
@@ -108,7 +121,7 @@ export function LearningHubPage({ onNavigate }: LearningHubPageProps) {
               </div>
               
               <button
-                onClick={() => handleContinue(3)}
+                onClick={() => onNavigate?.(aiSuggestion.target)}
                 className="px-8 py-4 text-base font-bold uppercase tracking-wide transition-all duration-200 flex items-center gap-3"
                 style={{
                   background: '#ffffff',
@@ -137,7 +150,6 @@ export function LearningHubPage({ onNavigate }: LearningHubPageProps) {
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               <button
                 onClick={() => handleQuickAction('study')}
-                disabled={loadingAction === 'study'}
                 className="p-4 flex flex-col items-center gap-2 transition-all duration-200"
                 style={{
                   background: 'var(--bg-secondary)',
@@ -154,13 +166,12 @@ export function LearningHubPage({ onNavigate }: LearningHubPageProps) {
               >
                 <Clock className="w-6 h-6" style={{ color: 'var(--accent-primary)' }} />
                 <span className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-                  {loadingAction === 'study' ? 'Loading...' : 'Start 30min Study'}
+                  Continue Studying
                 </span>
               </button>
 
               <button
                 onClick={() => handleQuickAction('practice')}
-                disabled={loadingAction === 'practice'}
                 className="p-4 flex flex-col items-center gap-2 transition-all duration-200"
                 style={{
                   background: 'var(--bg-secondary)',
@@ -177,13 +188,12 @@ export function LearningHubPage({ onNavigate }: LearningHubPageProps) {
               >
                 <Target className="w-6 h-6" style={{ color: 'var(--accent-primary)' }} />
                 <span className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-                  {loadingAction === 'practice' ? 'Loading...' : 'Practice Weak Topics'}
+                  Practice Weak Topics
                 </span>
               </button>
 
               <button
                 onClick={() => handleQuickAction('revision')}
-                disabled={loadingAction === 'revision'}
                 className="p-4 flex flex-col items-center gap-2 transition-all duration-200"
                 style={{
                   background: 'var(--bg-secondary)',
@@ -200,13 +210,12 @@ export function LearningHubPage({ onNavigate }: LearningHubPageProps) {
               >
                 <RefreshCw className="w-6 h-6" style={{ color: 'var(--accent-primary)' }} />
                 <span className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-                  {loadingAction === 'revision' ? 'Loading...' : 'Quick Revision'}
+                  Quick Revision
                 </span>
               </button>
 
               <button
                 onClick={() => handleQuickAction('mock')}
-                disabled={loadingAction === 'mock'}
                 className="p-4 flex flex-col items-center gap-2 transition-all duration-200"
                 style={{
                   background: 'var(--bg-secondary)',
@@ -223,7 +232,7 @@ export function LearningHubPage({ onNavigate }: LearningHubPageProps) {
               >
                 <Award className="w-6 h-6" style={{ color: 'var(--accent-primary)' }} />
                 <span className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-                  {loadingAction === 'mock' ? 'Loading...' : 'Mock Test'}
+                  Mock Test
                 </span>
               </button>
             </div>
@@ -256,6 +265,9 @@ export function LearningHubPage({ onNavigate }: LearningHubPageProps) {
               className="flex gap-4 overflow-x-auto pb-4"
               style={{ scrollbarWidth: 'none' }}
             >
+              {continueLearning.length === 0 && (
+                <p className="text-sm py-6" style={{ color: 'var(--text-tertiary)' }}>Your subjects appear here once your institution enrolls you in a batch.</p>
+              )}
               {continueLearning.map((course) => (
                 <div
                   key={course.id}
@@ -337,6 +349,9 @@ export function LearningHubPage({ onNavigate }: LearningHubPageProps) {
               className="flex gap-4 overflow-x-auto pb-4"
               style={{ scrollbarWidth: 'none' }}
             >
+              {recommendedForYou.length === 0 && (
+                <p className="text-sm py-6" style={{ color: 'var(--text-tertiary)' }}>No recommendations from your institution yet.</p>
+              )}
               {recommendedForYou.map((course) => (
                 <div
                   key={course.id}
@@ -416,6 +431,9 @@ export function LearningHubPage({ onNavigate }: LearningHubPageProps) {
               className="flex gap-4 overflow-x-auto pb-4"
               style={{ scrollbarWidth: 'none' }}
             >
+              {revisionBoost.length === 0 && (
+                <p className="text-sm py-6" style={{ color: 'var(--text-tertiary)' }}>Nothing due for revision today.</p>
+              )}
               {revisionBoost.map((item) => (
                 <div
                   key={item.id}
@@ -441,7 +459,7 @@ export function LearningHubPage({ onNavigate }: LearningHubPageProps) {
                       {item.urgency} Priority
                     </span>
                     <span className="text-xs font-bold" style={{ color: 'var(--text-tertiary)' }}>
-                      {item.accuracy}%
+                      {item.accuracy != null ? `${item.accuracy}%` : '—'}
                     </span>
                   </div>
                   
@@ -483,6 +501,9 @@ export function LearningHubPage({ onNavigate }: LearningHubPageProps) {
               className="flex gap-4 overflow-x-auto pb-4"
               style={{ scrollbarWidth: 'none' }}
             >
+              {practiceNow.length === 0 && (
+                <p className="text-sm py-6" style={{ color: 'var(--text-tertiary)' }}>No weak topics yet — they appear after you submit tests.</p>
+              )}
               {practiceNow.map((practice) => (
                 <div
                   key={practice.id}
@@ -491,7 +512,7 @@ export function LearningHubPage({ onNavigate }: LearningHubPageProps) {
                     background: 'var(--bg-card)',
                     border: '1px solid var(--border-soft)',
                   }}
-                  onClick={() => onNavigate?.('tests-guidelines')}
+                  onClick={() => navigate('/student/tests-guidelines/upcoming')}
                   onMouseEnter={(e) => {
                     e.currentTarget.style.borderColor = 'var(--accent-border)';
                     e.currentTarget.style.background = 'var(--accent-soft)';
@@ -546,10 +567,16 @@ export function LearningHubPage({ onNavigate }: LearningHubPageProps) {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {quickResources.length === 0 && (
+                <p className="text-sm py-6" style={{ color: 'var(--text-tertiary)' }}>Your institution hasn't published resources yet.</p>
+              )}
               {quickResources.map((resource) => (
                 <div
                   key={resource.id}
-                  className="p-4 cursor-pointer transition-all duration-200"
+                  role={resource.url ? 'link' : undefined}
+                  tabIndex={resource.url ? 0 : undefined}
+                  onClick={() => { if (resource.url && /^https?:\/\//i.test(resource.url)) window.open(resource.url, '_blank', 'noopener,noreferrer'); }}
+                  className={`p-4 transition-all duration-200 ${resource.url ? 'cursor-pointer' : ''}`}
                   style={{
                     background: 'var(--bg-card)',
                     border: '1px solid var(--border-soft)',

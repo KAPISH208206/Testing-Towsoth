@@ -1,6 +1,6 @@
 const Topic = require("../models/Topic");
 const StudentTopicProgress = require("../models/StudentTopicProgress");
-const { sendSuccess, sendError } = require("../utils/apiResponse");
+const { sendSuccess, sendError, sendServerError } = require("../utils/apiResponse");
 
 // Fallback catalog generator — used only the first time a given subjectName
 // is requested and no Topic docs exist for it yet, so any subject an admin
@@ -70,7 +70,7 @@ const getTopicsForSubject = async (req, res) => {
 
     return sendSuccess(res, 200, "Topics fetched", { topics: merged });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -129,7 +129,7 @@ const toggleSubtopic = async (req, res) => {
       },
     });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 

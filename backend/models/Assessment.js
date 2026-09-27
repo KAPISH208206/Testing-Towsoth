@@ -5,6 +5,7 @@ const assessmentSchema = new mongoose.Schema(
     name: { type: String, required: true },
     subjectId: { type: String, required: true },
     batchId: { type: String, required: true },
+    institutionId: { type: String, default: null, index: true },
     type: {
       type: String,
       enum: ["Quiz", "Assignment", "Midterm", "Final", "Project"],

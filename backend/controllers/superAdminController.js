@@ -6,10 +6,22 @@ const SuperAdmin = require("../models/SuperAdmin");
 const AuditLog = require("../models/AuditLog");
 const Plan = require("../models/Plan");
 const UnifiedRefreshToken = require("../models/UnifiedRefreshToken");
-const crypto = require("crypto");
-const { sendSuccess, sendError } = require("../utils/apiResponse");
+const { sendSuccess, sendError, sendServerError } = require("../utils/apiResponse");
 const { recordAudit } = require("../utils/auditLogger");
-const { sendEmail } = require("../utils/emailService");
+const { sendWelcomeEmail, sendPasswordResetEmail } = require("../utils/emailService");
+const { findAccountByEmail, isValidEmail, MODEL_BY_ROLE } = require("../utils/accounts");
+const { generateTempPassword } = require("../utils/passwordPolicy");
+const { revokeAllSessions } = require("../utils/session");
+const { pick, KNOWN_FEATURES } = require("../utils/pick");
+const { invalidateInstitutionStatus } = require("../middleware/authMiddleware");
+const { INSTITUTION_TYPES, normalizeInstitutionType } = require("../utils/institutionTypes");
+const { recordSecurityEvent } = require("../utils/securityEvents");
+
+// institutionId (string) → institution name, for list views.
+const getInstitutionNameMap = async () => {
+  const institutions = await Institution.find().select("name").lean();
+  return new Map(institutions.map((i) => [i._id.toString(), i.name]));
+};
 
 // ─────────────────────────────────────────────────────────
 //  DASHBOARD
@@ -72,7 +84,7 @@ const getDashboardStats = async (req, res) => {
       featureAdoption,
     });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -126,7 +138,7 @@ const getInstitutions = async (req, res) => {
 
     return sendSuccess(res, 200, "Institutions retrieved", { institutions: withCounts });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -136,28 +148,47 @@ const getInstitutionById = async (req, res) => {
     if (!institution) return sendError(res, 404, "Institution not found.");
     return sendSuccess(res, 200, "Institution retrieved", { institution });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
 const createInstitution = async (req, res) => {
+  let institution = null;
   try {
-    const { name, type, country, timezone, academicSession, branding, planId, featuresEnabled, autoStructureEnabled, adminName, adminEmail } = req.body;
+    const { name, type, country, timezone, academicSession, branding, planId, featuresEnabled, autoStructureEnabled, adminName } = req.body;
+    const adminEmail = typeof req.body.adminEmail === "string" ? req.body.adminEmail.trim().toLowerCase() : "";
 
-    if (!name || !adminEmail || !adminName) {
+    if (typeof name !== "string" || !name.trim() || !adminEmail || typeof adminName !== "string" || !adminName.trim()) {
       return sendError(res, 400, "Institution name, admin name, and admin email are required.");
     }
+    const institutionType = type === undefined ? "Other" : normalizeInstitutionType(type);
+    if (!institutionType) return sendError(res, 400, `Institution type must be one of: ${INSTITUTION_TYPES.join(", ")}.`);
+    if (!isValidEmail(adminEmail)) return sendError(res, 400, "Admin email is not a valid email address.");
+    if (featuresEnabled !== undefined && (!Array.isArray(featuresEnabled) || featuresEnabled.some((f) => !KNOWN_FEATURES.includes(f)))) {
+      return sendError(res, 400, `featuresEnabled must only contain: ${KNOWN_FEATURES.join(", ")}.`);
+    }
 
-    let planName = "starter";
+    // Plan tier (not display name) is what Institution.plan stores.
+    let planTier = "starter";
     if (planId) {
       const plan = await Plan.findById(planId);
       if (!plan) return sendError(res, 400, "Selected plan was not found.");
-      planName = plan.name;
+      planTier = plan.tier;
     }
 
-    const institution = await Institution.create({
-      name, type, country, timezone, academicSession, branding,
-      plan: planName,
+    // Check everything that could make the admin account fail BEFORE the
+    // institution exists, so a rejected request never leaves an orphan
+    // institution with no admin behind.
+    if (await Institution.exists({ name: name.trim() })) {
+      return sendError(res, 409, `An institution named "${name.trim()}" already exists.`);
+    }
+    if (await findAccountByEmail(adminEmail)) {
+      return sendError(res, 409, `An account with email "${adminEmail}" already exists.`);
+    }
+
+    institution = await Institution.create({
+      name: name.trim(), type: institutionType, country, timezone, academicSession, branding,
+      plan: planTier,
       featuresEnabled: featuresEnabled || [],
       autoStructureEnabled: !!autoStructureEnabled,
       adminEmail,
@@ -165,23 +196,31 @@ const createInstitution = async (req, res) => {
       modifiedBy: req.user?.name || "Super Admin",
     });
 
-    // Create the institution's first Admin account
-    const tempPassword = `Admin@${Math.random().toString(36).slice(2, 8)}`;
-    const admin = await Admin.create({
-      name: adminName,
-      email: adminEmail,
-      password: tempPassword,
-      institutionName: name,
-      institutionId: institution._id.toString(),
-      isMaster: true,
-    });
+    const tempPassword = generateTempPassword();
+    let admin;
+    try {
+      admin = await Admin.create({
+        name: adminName.trim(),
+        email: adminEmail,
+        password: tempPassword,
+        institutionName: institution.name,
+        institutionId: institution._id.toString(),
+        isMaster: true,
+        mustChangePassword: true,
+      });
+    } catch (adminErr) {
+      await Institution.deleteOne({ _id: institution._id });
+      throw adminErr;
+    }
+
+    await sendWelcomeEmail({ name: admin.name, email: admin.email, password: tempPassword, role: "admin", institutionName: institution.name });
 
     await recordAudit({
       req,
       action: "institution.created",
       resource: "Institution",
       resourceId: institution._id,
-      details: `Created institution "${name}" with admin ${adminEmail}`,
+      details: `Created institution "${institution.name}" with admin ${adminEmail}`,
     });
 
     return sendSuccess(res, 201, "Institution created", {
@@ -189,19 +228,34 @@ const createInstitution = async (req, res) => {
       admin: { id: admin._id, email: admin.email, temporaryPassword: tempPassword },
     });
   } catch (err) {
-    if (err.code === 11000) return sendError(res, 409, `An institution named "${req.body.name}" already exists.`);
-    return sendError(res, 500, err.message);
+    if (err.code === 11000) return sendError(res, 409, "An institution or account with these details already exists.");
+    return sendServerError(res, err);
   }
 };
+
+// Only descriptive fields are editable here — status, plan, and features
+// each have their own audited endpoint, and ids/timestamps never change.
+const INSTITUTION_EDITABLE = ["name", "tagline", "establishedYear", "type", "address", "website", "email", "phone", "logo", "branding", "country", "timezone", "academicSession", "autoStructureEnabled"];
 
 const updateInstitution = async (req, res) => {
   try {
     const institution = await Institution.findById(req.params.id);
     if (!institution) return sendError(res, 404, "Institution not found.");
 
-    const { _id, __v, ...safeUpdates } = req.body;
-    Object.assign(institution, safeUpdates, { modifiedBy: req.user?.name || "Super Admin" });
+    const previousName = institution.name;
+    const updates = pick(req.body, INSTITUTION_EDITABLE);
+    if (updates.type !== undefined) {
+      updates.type = normalizeInstitutionType(updates.type);
+      if (!updates.type) return sendError(res, 400, `Institution type must be one of: ${INSTITUTION_TYPES.join(", ")}.`);
+    }
+    if (updates.name !== undefined && (typeof updates.name !== "string" || !updates.name.trim())) {
+      return sendError(res, 400, "Institution name can't be empty.");
+    }
+    Object.assign(institution, updates, { modifiedBy: req.user?.name || "Super Admin" });
     await institution.save();
+    if (institution.name !== previousName) {
+      await Admin.updateMany({ institutionId: institution._id.toString() }, { institutionName: institution.name });
+    }
 
     await recordAudit({
       req,
@@ -213,7 +267,7 @@ const updateInstitution = async (req, res) => {
 
     return sendSuccess(res, 200, "Institution updated", { institution });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -230,6 +284,8 @@ const setInstitutionStatus = async (req, res) => {
     institution.status = status;
     institution.modifiedBy = req.user?.name || "Super Admin";
     await institution.save();
+    // Take effect on the institution's users' very next request.
+    invalidateInstitutionStatus(institution._id);
 
     await recordAudit({
       req,
@@ -242,13 +298,14 @@ const setInstitutionStatus = async (req, res) => {
 
     return sendSuccess(res, 200, `Institution ${status}`, { institution });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
 const changeInstitutionPlan = async (req, res) => {
   try {
     const { planId } = req.body;
+    if (!planId) return sendError(res, 400, "planId is required.");
     const plan = await Plan.findById(planId);
     if (!plan) return sendError(res, 404, "Plan not found.");
 
@@ -256,7 +313,9 @@ const changeInstitutionPlan = async (req, res) => {
     if (!institution) return sendError(res, 404, "Institution not found.");
 
     const previousPlan = institution.plan;
-    institution.plan = plan.name;
+    // Institution.plan stores the plan tier (starter/pro/enterprise), not
+    // the display name — writing plan.name failed enum validation.
+    institution.plan = plan.tier;
     institution.modifiedBy = req.user?.name || "Super Admin";
     await institution.save();
 
@@ -270,14 +329,14 @@ const changeInstitutionPlan = async (req, res) => {
 
     return sendSuccess(res, 200, "Institution plan changed", { institution });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
 const toggleInstitutionFeature = async (req, res) => {
   try {
     const { feature } = req.body;
-    if (!feature) return sendError(res, 400, "feature is required.");
+    if (!KNOWN_FEATURES.includes(feature)) return sendError(res, 400, `feature must be one of: ${KNOWN_FEATURES.join(", ")}.`);
 
     const institution = await Institution.findById(req.params.id);
     if (!institution) return sendError(res, 404, "Institution not found.");
@@ -299,7 +358,7 @@ const toggleInstitutionFeature = async (req, res) => {
 
     return sendSuccess(res, 200, "Feature toggled", { institution });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -322,7 +381,7 @@ const getPlatformUsers = async (req, res) => {
     // days, otherwise "active". This is a real, derivable distinction — not a
     // placeholder — since lastLoginAt is genuinely tracked on every login.
     const deriveStatus = (doc) => {
-      if (!doc.isActive) return "suspended";
+      if (!doc.isActive || doc.platformSuspended) return "suspended";
       if (!doc.lastLoginAt) return "inactive";
       const daysSinceLogin = (Date.now() - new Date(doc.lastLoginAt).getTime()) / MS_PER_DAY;
       return daysSinceLogin > 30 ? "inactive" : "active";
@@ -338,6 +397,9 @@ const getPlatformUsers = async (req, res) => {
       return "low";
     };
 
+    // Only Admin documents carry institutionName; resolve every user's
+    // institution from the real Institution records instead.
+    const institutionNameById = await getInstitutionNameMap();
     const normalise = (docs, roleLabel) =>
       docs.map((d) => ({
         id: d._id,
@@ -348,7 +410,7 @@ const getPlatformUsers = async (req, res) => {
         activityLevel: deriveActivityLevel(d),
         lastLogin: d.lastLoginAt,
         createdDate: d.createdAt,
-        institution: d.institutionName || null,
+        institution: roleLabel === "super_admin" ? "Platform" : institutionNameById.get(d.institutionId) || d.institutionName || null,
         institutionId: d.institutionId || null,
       }));
 
@@ -361,7 +423,7 @@ const getPlatformUsers = async (req, res) => {
 
     return sendSuccess(res, 200, "Platform users retrieved", { users, total: users.length });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -382,11 +444,12 @@ const getActiveSessions = async (req, res) => {
     const idsByRole = { student: [], faculty: [], admin: [], super_admin: [] };
     sessions.forEach((s) => idsByRole[s.role]?.push(s.userId));
 
-    const [students, faculty, admins, superAdmins] = await Promise.all([
-      idsByRole.student.length ? Student.find({ _id: { $in: idsByRole.student } }).select("name email institutionName") : [],
-      idsByRole.faculty.length ? Faculty.find({ _id: { $in: idsByRole.faculty } }).select("name email institutionName") : [],
-      idsByRole.admin.length ? Admin.find({ _id: { $in: idsByRole.admin } }).select("name email institutionName") : [],
+    const [students, faculty, admins, superAdmins, institutionNameById] = await Promise.all([
+      idsByRole.student.length ? Student.find({ _id: { $in: idsByRole.student } }).select("name email institutionId") : [],
+      idsByRole.faculty.length ? Faculty.find({ _id: { $in: idsByRole.faculty } }).select("name email institutionId") : [],
+      idsByRole.admin.length ? Admin.find({ _id: { $in: idsByRole.admin } }).select("name email institutionName institutionId") : [],
       idsByRole.super_admin.length ? SuperAdmin.find({ _id: { $in: idsByRole.super_admin } }).select("name email") : [],
+      getInstitutionNameMap(),
     ]);
 
     const userById = new Map();
@@ -407,10 +470,10 @@ const getActiveSessions = async (req, res) => {
           role: s.role,
           name: user.name,
           email: user.email,
-          institution: user.institutionName || (s.role === "super_admin" ? "Platform" : null),
+          institution: s.role === "super_admin" ? "Platform" : institutionNameById.get(user.institutionId) || user.institutionName || null,
           ipAddress: s.ipAddress || "Unknown",
           userAgent: s.userAgent || "Unknown device",
-          startTime: s.createdAt,
+          startTime: s.startedAt || s.createdAt,
           lastActivity: s.lastUsedAt || s.createdAt,
         };
       })
@@ -418,7 +481,7 @@ const getActiveSessions = async (req, res) => {
 
     return sendSuccess(res, 200, "Active sessions retrieved", { sessions: shaped });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -447,34 +510,49 @@ const terminateSession = async (req, res) => {
 
     return sendSuccess(res, 200, "Session terminated.");
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
+};
+
+// A super admin must never be able to lock the platform out of its only
+// oversight role — not by suspending themselves, nor the last active one.
+const guardSuperAdminLockout = async (req, role, id, action) => {
+  if (role !== "super_admin") return null;
+  if (id === req.user._id.toString()) return `You can't ${action} your own account from here.`;
+  const othersActive = await SuperAdmin.countDocuments({ _id: { $ne: id }, isActive: true });
+  if (othersActive === 0) return `You can't ${action} the last active super admin.`;
+  return null;
 };
 
 const setUserStatus = async (req, res) => {
   try {
     const { role, id } = req.params;
     const { isActive, reason } = req.body;
+    if (typeof isActive !== "boolean") return sendError(res, 400, "isActive must be true or false.");
 
-    const MODEL_MAP = { student: Student, faculty: Faculty, admin: Admin, super_admin: SuperAdmin };
-    const Model = MODEL_MAP[role];
+    const Model = MODEL_BY_ROLE[role];
     if (!Model) return sendError(res, 400, "Invalid role.");
 
     const user = await Model.findById(id);
     if (!user) return sendError(res, 404, "User not found.");
+    if (!isActive) {
+      const blocked = await guardSuperAdminLockout(req, role, id, "suspend");
+      if (blocked) return sendError(res, 409, blocked);
+    }
 
-    user.isActive = !!isActive;
+    if (role === "super_admin") {
+      user.isActive = isActive;
+    } else {
+      // Platform-level hold the institution can't override. Reactivating
+      // from here restores the account fully.
+      user.platformSuspended = !isActive;
+      if (isActive) user.isActive = true;
+    }
     await user.save();
 
-    // When suspending, also revoke all active sessions immediately —
-    // mirrors the frontend's suspendUser() which calls forceLogout() too.
-    if (!isActive) {
-      const UnifiedRefreshToken = require("../models/UnifiedRefreshToken");
-      await UnifiedRefreshToken.updateMany(
-        { userId: id, role, isRevoked: false },
-        { isRevoked: true }
-      );
-    }
+    // Suspending also ends every session immediately (access tokens are
+    // already rejected by protect() through the isActive check).
+    if (!isActive) await revokeAllSessions(user._id, role);
 
     const detailParts = [`${isActive ? "Activated" : "Suspended"} ${role} "${user.name}" (${user.email})`];
     if (!isActive && reason) detailParts.push(`Reason: ${reason}`);
@@ -489,56 +567,64 @@ const setUserStatus = async (req, res) => {
     });
 
     return sendSuccess(res, 200, `User ${isActive ? "activated" : "suspended"}`, {
-      user: { id: user._id, name: user.name, email: user.email, isActive: user.isActive },
+      user: { id: user._id, name: user.name, email: user.email, isActive: user.isActive && !user.platformSuspended },
     });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
 const forceLogoutUser = async (req, res) => {
   try {
     const { role, id } = req.params;
-    const UnifiedRefreshToken = require("../models/UnifiedRefreshToken");
+    const Model = MODEL_BY_ROLE[role];
+    if (!Model) return sendError(res, 400, "Invalid role.");
+    if (role === "super_admin" && id === req.user._id.toString()) {
+      return sendError(res, 409, "Use Log out to end your own session.");
+    }
+    const user = await Model.findById(id).select("name email institutionId");
+    if (!user) return sendError(res, 404, "User not found.");
 
-    await UnifiedRefreshToken.updateMany(
-      { userId: id, role, isRevoked: false },
-      { isRevoked: true }
-    );
+    await revokeAllSessions(user._id, role);
+    // Also invalidates access tokens already issued (up to 15 min left).
+    await Model.updateOne({ _id: user._id }, { sessionsInvalidatedAt: new Date() });
+    recordSecurityEvent(req, { type: "sessions_revoked", severity: "medium", outcome: "completed", email: user.email, role, userId: user._id, institutionId: user.institutionId, detail: `Force-logged-out by super admin ${req.user.email}` });
 
     await recordAudit({
       req,
       action: "user.force_logout",
       resource: role,
       resourceId: id,
-      details: `Force-logged-out ${role} ${id} (all refresh tokens revoked)`,
+      details: `Force-logged-out ${role} "${user.name}" (${user.email}) from all sessions`,
     });
 
     return sendSuccess(res, 200, "User has been logged out of all sessions.");
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
 const resetUserPassword = async (req, res) => {
   try {
     const { role, id } = req.params;
-    const MODEL_MAP = { student: Student, faculty: Faculty, admin: Admin, super_admin: SuperAdmin };
-    const Model = MODEL_MAP[role];
+    const Model = MODEL_BY_ROLE[role];
     if (!Model) return sendError(res, 400, "Invalid role.");
+    if (role === "super_admin" && id === req.user._id.toString()) {
+      return sendError(res, 409, "Use Change Password to change your own password.");
+    }
 
     const user = await Model.findById(id).select("+password");
     if (!user) return sendError(res, 404, "User not found.");
 
-    const tempPassword = crypto.randomBytes(6).toString("hex");
+    const tempPassword = generateTempPassword();
     user.password = tempPassword; // pre-save hook hashes this on every model
+    user.mustChangePassword = true;
+    user.sessionsInvalidatedAt = new Date();
     await user.save();
+    await revokeAllSessions(user._id, role);
+    recordSecurityEvent(req, { type: "password_reset", severity: "medium", outcome: "completed", email: user.email, role, userId: user._id, institutionId: user.institutionId, detail: `Password reset by super admin ${req.user.email}; must be changed at next sign-in` });
 
-    await sendEmail({
-      to: user.email,
-      subject: "Your Towsoth Edu password has been reset",
-      html: `<p>Hello ${user.name},</p><p>Your password was reset by a Super Admin. Your temporary password is:</p><p><strong>${tempPassword}</strong></p><p>Please log in and change it immediately.</p>`,
-    });
+    const emailResult = await sendPasswordResetEmail({ name: user.name, email: user.email, newPassword: tempPassword });
 
     await recordAudit({
       req,
@@ -549,9 +635,18 @@ const resetUserPassword = async (req, res) => {
       status: "warning",
     });
 
-    return sendSuccess(res, 200, "Password reset. A temporary password has been emailed to the user.");
+    // The temporary password is also returned to the super admin (shown
+    // once in the UI) so the account is recoverable even when email isn't
+    // configured or delivery fails. It only works until the user sets a
+    // new password on first login.
+    return sendSuccess(res, 200, emailResult.success
+      ? "Password reset. The temporary password was emailed to the user."
+      : "Password reset, but the email could not be sent — share the temporary password securely.", {
+      temporaryPassword: tempPassword,
+      emailed: !!emailResult.success && !emailResult.dev,
+    });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -567,7 +662,7 @@ const getAuditLogs = async (req, res) => {
 
     const docs = await AuditLog.find(filter)
       .sort({ createdAt: -1 })
-      .limit(Math.min(parseInt(limit), 500));
+      .limit(Math.min(Math.max(parseInt(limit, 10) || 100, 1), 500));
 
     // Shape to exactly match the Super Admin frontend's AuditLog contract:
     // { id, timestamp, user, action, resource, details, ipAddress, status }
@@ -585,7 +680,7 @@ const getAuditLogs = async (req, res) => {
 
     return sendSuccess(res, 200, "Audit logs retrieved", { logs, total: logs.length });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -613,25 +708,56 @@ module.exports = {
 // ─────────────────────────────────────────────────────────
 //  PLANS (Plans & Features section)
 // ─────────────────────────────────────────────────────────
+// Plans carry a string `id` (the Super Admin UI keys and selects by it);
+// `_id` is kept for existing API clients.
+const shapePlan = (plan) => {
+  const obj = plan.toObject ? plan.toObject() : plan;
+  delete obj.__v;
+  return { ...obj, id: obj._id.toString() };
+};
+
 async function getPlans(req, res) {
   try {
     const plans = await Plan.find().sort({ price: 1 });
-    return sendSuccess(res, 200, "Plans retrieved", { plans });
+    return sendSuccess(res, 200, "Plans retrieved", { plans: plans.map(shapePlan) });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 }
+
+// A plan's feature list: trimmed, non-empty strings, no duplicates
+// (case-insensitive), bounded. Returns { features } or { error }.
+const MAX_PLAN_FEATURES = 50;
+const normalizePlanFeatures = (features) => {
+  if (!Array.isArray(features)) return { error: "features must be a list of feature names." };
+  const seen = new Set();
+  const out = [];
+  for (const raw of features) {
+    if (typeof raw !== "string") return { error: "Each feature must be text." };
+    const feature = raw.trim();
+    if (!feature) continue;
+    if (feature.length > 60) return { error: "Each feature name must be 60 characters or fewer." };
+    const key = feature.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(feature);
+  }
+  if (out.length > MAX_PLAN_FEATURES) return { error: `A plan can list at most ${MAX_PLAN_FEATURES} features.` };
+  return { features: out };
+};
 
 async function createPlan(req, res) {
   try {
     const { name, tier, price, userLimit, storageLimit, features } = req.body;
-    if (!name || price === undefined) {
+    if (typeof name !== "string" || !name.trim() || price === undefined) {
       return sendError(res, 400, "Plan name and price are required.");
     }
+    const normalized = normalizePlanFeatures(features ?? []);
+    if (normalized.error) return sendError(res, 400, normalized.error);
 
     const plan = await Plan.create({
-      name, tier, price, userLimit, storageLimit,
-      features: features || [],
+      name: name.trim(), tier, price, userLimit, storageLimit,
+      features: normalized.features,
       status: "active",
     });
 
@@ -643,9 +769,9 @@ async function createPlan(req, res) {
       details: `Created plan "${name}" (${tier}, $${price})`,
     });
 
-    return sendSuccess(res, 201, "Plan created", { plan });
+    return sendSuccess(res, 201, "Plan created", { plan: shapePlan(plan) });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 }
 
@@ -654,8 +780,16 @@ async function updatePlan(req, res) {
     const plan = await Plan.findById(req.params.id);
     if (!plan) return sendError(res, 404, "Plan not found.");
 
-    const { _id, __v, ...safePlanUpdates } = req.body;
-    Object.assign(plan, safePlanUpdates);
+    const updates = pick(req.body, ["name", "tier", "price", "userLimit", "storageLimit", "features", "status"]);
+    if (updates.name !== undefined && (typeof updates.name !== "string" || !updates.name.trim())) {
+      return sendError(res, 400, "Plan name can't be empty.");
+    }
+    if (updates.features !== undefined) {
+      const normalized = normalizePlanFeatures(updates.features);
+      if (normalized.error) return sendError(res, 400, normalized.error);
+      updates.features = normalized.features;
+    }
+    Object.assign(plan, updates);
     await plan.save();
 
     await recordAudit({
@@ -666,9 +800,9 @@ async function updatePlan(req, res) {
       details: `Updated plan "${plan.name}"`,
     });
 
-    return sendSuccess(res, 200, "Plan updated", { plan });
+    return sendSuccess(res, 200, "Plan updated", { plan: shapePlan(plan) });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 }
 

@@ -1,14 +1,5 @@
-import type { SecurityEvent, SecurityTab } from "../types";
-
-export const SECURITY_EVENTS: SecurityEvent[] = [
-  { id: 1, timestamp: "2025-12-29 15:45:20", type: "login_failure", user: "j.smith@stanford.edu", institution: "Stanford University", ipAddress: "45.67.89.123", location: "Unknown (VPN)", severity: "high", status: "blocked" },
-  { id: 2, timestamp: "2025-12-29 15:32:15", type: "suspicious_ip", user: "admin@harvard.edu", institution: "Harvard University", ipAddress: "203.45.12.89", location: "Beijing, China", severity: "critical", status: "investigating" },
-  { id: 3, timestamp: "2025-12-29 15:18:42", type: "password_reset", user: "student@mit.edu", institution: "MIT", ipAddress: "192.168.1.45", location: "Cambridge, MA", severity: "low", status: "resolved" },
-  { id: 4, timestamp: "2025-12-29 14:55:33", type: "role_escalation", user: "faculty@berkeley.edu", institution: "UC Berkeley", ipAddress: "172.16.0.88", location: "Berkeley, CA", severity: "medium", status: "resolved" },
-  { id: 5, timestamp: "2025-12-29 14:42:18", type: "session_anomaly", user: "staff@uchicago.edu", institution: "University of Chicago", ipAddress: "10.0.0.45", location: "Chicago, IL", severity: "medium", status: "investigating" },
-  { id: 6, timestamp: "2025-12-29 14:28:05", type: "login_failure", user: "test@yale.edu", institution: "Yale University", ipAddress: "123.45.67.89", location: "New Haven, CT", severity: "low", status: "resolved" },
-];
-
+import type { SecurityEvent, SecurityEventType, SecurityTab } from "../types";
+import { toCsv } from "../../../../services/csv";
 
 export const SECURITY_TABS: SecurityTab[] = [
   { id: "events", label: "Security Events" },
@@ -17,19 +8,33 @@ export const SECURITY_TABS: SecurityTab[] = [
   { id: "monitoring", label: "Threat Monitoring" },
 ];
 
-export function filterSecurityEvents(events: SecurityEvent[], searchTerm: string, severityFilter: string): SecurityEvent[] {
-  const normalized = searchTerm.toLowerCase();
+export const EVENT_TYPE_LABELS: Record<SecurityEventType, string> = {
+  login_failure: "Failed sign-in",
+  login_denied: "Sign-in denied",
+  login_blocked: "Sign-in locked out",
+  rate_limited: "Rate limit tripped",
+  token_replay: "Token replay",
+  password_changed: "Password changed",
+  password_reset: "Password reset",
+  sessions_revoked: "Forced logout",
+};
 
-  return events.filter((event) => {
-    const matchesSearch =
-      event.user.toLowerCase().includes(normalized) ||
-      event.ipAddress.includes(searchTerm) ||
-      event.institution.toLowerCase().includes(normalized);
-
-    const matchesSeverity = severityFilter === "all" || event.severity === severityFilter;
-
-    return matchesSearch && matchesSeverity;
-  });
+/** CSV of the given events — the "Security Report" download. */
+export function securityEventsCsv(events: SecurityEvent[]): string {
+  const header = ["Time", "Event", "Severity", "Outcome", "Account", "Role", "Institution", "IP address", "Device", "Detail"];
+  const rows = events.map((e) => [
+    new Date(e.timestamp).toISOString(),
+    EVENT_TYPE_LABELS[e.type] ?? e.type,
+    e.severity,
+    e.outcome,
+    e.email ?? "",
+    e.role ?? "",
+    e.institution ?? "",
+    e.ipAddress ?? "",
+    parseUserAgent(e.userAgent ?? ""),
+    e.detail,
+  ]);
+  return toCsv([header, ...rows]);
 }
 
 // Lightweight, dependency-free parse of a raw User-Agent string into a

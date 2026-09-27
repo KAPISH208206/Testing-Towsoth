@@ -1,3 +1,5 @@
+> **Superseded:** this is an old checkpoint. See [AUDIT_REPORT.md](AUDIT_REPORT.md) for the current, verified state, and [GENERALIZATION_PROGRESS.md](GENERALIZATION_PROGRESS.md) for the institution-templates work in progress (what's done, what's left, and where to start).
+
 # Towsoth Edu — Remaining Work Audit
 **Generated:** Checkpoint after test-submission + My Subjects completion (v25)
 **Purpose:** Single source of truth for what's done vs. missing.

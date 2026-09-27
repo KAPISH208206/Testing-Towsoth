@@ -150,20 +150,6 @@ function darken(hex: string, amount: number): string {
 }
 
 /**
- * Lighten a color by increasing lightness
- */
-function lighten(hex: string, amount: number): string {
-  const rgb = hexToRgb(hex);
-  if (!rgb) return hex;
-
-  const hsl = rgbToHsl(rgb.r, rgb.g, rgb.b);
-  hsl.l = Math.min(100, hsl.l + amount);
-
-  const newRgb = hslToRgb(hsl.h, hsl.s, hsl.l);
-  return rgbToHex(newRgb.r, newRgb.g, newRgb.b);
-}
-
-/**
  * Add alpha transparency to a hex color
  */
 function addAlpha(hex: string, alpha: number): string {
@@ -189,8 +175,6 @@ export function generateBrandColorVariants(primaryColor: string): ColorVariants 
       contrast: '#ffffff',
     };
   }
-
-  const hsl = rgbToHsl(rgb.r, rgb.g, rgb.b);
 
   // Generate hover state (darker)
   let hover = darken(primaryColor, 10);

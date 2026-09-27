@@ -294,7 +294,7 @@ export function AdminIntelligenceProvider({ children }: { children: ReactNode })
     }));
   };
 
-  const trackAction = (action: string, module?: string) => {
+  const trackAction = (_action: string, module?: string) => {
     setIntelligence((prev) => ({
       ...prev,
       behaviorMetrics: {
@@ -307,7 +307,7 @@ export function AdminIntelligenceProvider({ children }: { children: ReactNode })
     }));
   };
 
-  const trackFeatureUsage = (feature: string, isAdvanced = false) => {
+  const trackFeatureUsage = (_feature: string, isAdvanced = false) => {
     setIntelligence((prev) => ({
       ...prev,
       behaviorMetrics: {

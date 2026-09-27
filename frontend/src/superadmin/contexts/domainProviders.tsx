@@ -22,7 +22,6 @@ export interface InstitutionsContextValue {
 
 export interface UsersContextValue {
   users: User[];
-  updateUser: (id: string, updates: Partial<User>) => Promise<void>;
   suspendUser: (id: string, reason: string) => Promise<void>;
   activateUser: (id: string) => Promise<void>;
   forceLogout: (id: string) => Promise<void>;
@@ -37,7 +36,7 @@ export interface PlansContextValue {
 
 export interface AuditContextValue {
   auditLogs: AuditLog[];
-  addAuditLog: (log: Omit<AuditLog, "id" | "timestamp">) => void;
+  refreshAuditLogs: () => void;
 }
 
 export interface ToastsContextValue {

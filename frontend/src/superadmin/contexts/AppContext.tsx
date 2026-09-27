@@ -8,6 +8,7 @@ import {
   UsersProvider,
 } from "./domainProviders";
 import { superAdminApi } from "../services/apiClient";
+import { useSession } from "../../auth/SessionContext";
 import type {
   AppEnvironment,
   AuditLog,
@@ -50,7 +51,6 @@ interface AppContextType {
   toggleInstitutionFeature: (id: string, feature: string) => Promise<void>;
 
   // User Actions — all real backend calls now
-  updateUser: (id: string, updates: Partial<User>) => Promise<void>;
   suspendUser: (id: string, reason: string) => Promise<void>;
   activateUser: (id: string) => Promise<void>;
   forceLogout: (id: string) => Promise<void>;
@@ -60,8 +60,8 @@ interface AppContextType {
   createPlan: (plan: Omit<Plan, "id">) => Promise<void>;
   updatePlan: (id: string, updates: Partial<Plan>) => Promise<void>;
 
-  // Audit Actions (client-side toast trail; server already records its own audit log per action)
-  addAuditLog: (log: Omit<AuditLog, "id" | "timestamp">) => void;
+  // Re-fetches the real server audit log (called after every action)
+  refreshAuditLogs: () => void;
 
   // Toast Notifications
   toasts: ToastNotification[];
@@ -71,6 +71,18 @@ interface AppContextType {
   // Global State
   currentUser: string;
   environment: AppEnvironment;
+  // Temporary credentials the server just issued (new institution admin,
+  // password reset) — shown once to the super admin, then cleared.
+  issuedCredentials: IssuedCredentials | null;
+  clearIssuedCredentials: () => void;
+}
+
+export interface IssuedCredentials {
+  title: string;
+  name: string;
+  email: string;
+  temporaryPassword: string;
+  emailed: boolean;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -86,8 +98,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [plans, setPlans] = useState<Plan[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [toasts, setToasts] = useState<ToastNotification[]>([]);
-  const [currentUser] = useState("admin@platform.com");
-  const [environment] = useState<AppEnvironment>("production");
+  const { session } = useSession();
+  const currentUser = session.email;
+  const environment: AppEnvironment = import.meta.env.PROD ? "production" : "development";
+  const [issuedCredentials, setIssuedCredentials] = useState<IssuedCredentials | null>(null);
+  const clearIssuedCredentials = () => setIssuedCredentials(null);
 
   // ==================== INITIAL LOAD ====================
   // institutions, users, plans, and audit logs are all fetched live from
@@ -134,21 +149,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // without needing their own separate fetch logic.
   const refetch = () => loadAll();
 
-  // ==================== AUDIT LOGGING (client-side toast trail) ====================
-  // NOTE: the backend independently writes its own AuditLog document for
-  // every write action (see utils/auditLogger.js on the server). This
-  // client-side list is a fast local echo so the UI feels instant; it is
-  // NOT the source of truth — a page refresh will reload the real list
-  // from /audit-logs, which includes these same actions plus a few the
-  // server logs that have no matching client action (e.g. login events).
-
-  const addAuditLog = (log: Omit<AuditLog, "id" | "timestamp">) => {
-    const newLog: AuditLog = {
-      ...log,
-      id: `local-${Date.now()}`,
-      timestamp: new Date().toISOString(),
-    };
-    setAuditLogs(prev => [newLog, ...prev]);
+  // ==================== AUDIT LOG ====================
+  // The server writes an AuditLog entry for every action; after each
+  // action the real list is re-fetched (never a locally invented entry).
+  const refreshAuditLogs = () => {
+    superAdminApi
+      .get<{ data: { logs: AuditLog[] } }>("/audit-logs")
+      .then((res) => setAuditLogs(res.data.logs))
+      .catch(() => {});
   };
 
   // ==================== TOAST NOTIFICATIONS ====================
@@ -177,7 +185,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const createInstitution = async (data: NewInstitutionData): Promise<string | null> => {
     try {
-      const res = await superAdminApi.post<{ data: { institution: Institution } }>("/institutions", {
+      const res = await superAdminApi.post<{ data: { institution: Institution; admin: { email: string; temporaryPassword: string } } }>("/institutions", {
         name: data.name,
         type: data.type,
         country: data.country,
@@ -191,25 +199,28 @@ export function AppProvider({ children }: { children: ReactNode }) {
         adminEmail: data.adminEmail,
       });
 
-      const institution = res.data.institution;
-      setInstitutions(prev => [institution, ...prev]);
+      // The POST response is the raw document; re-read the list so the new
+      // row has the same shape (counts, ids) as every other row.
+      const institution = res.data.institution as Institution & { _id?: string };
+      const newId = institution.id || institution._id || "";
+      const list = await superAdminApi.get<{ data: { institutions: Institution[] } }>("/institutions");
+      setInstitutions(list.data.institutions);
+      setIssuedCredentials({
+        title: "Institution admin account created",
+        name: data.adminName,
+        email: res.data.admin.email,
+        temporaryPassword: res.data.admin.temporaryPassword,
+        emailed: false,
+      });
 
       addToast({
         type: "success",
         title: "Institution Created",
         message: `"${institution.name}" has been added to the platform.`,
       });
+      refreshAuditLogs();
 
-      addAuditLog({
-        user: currentUser,
-        action: "Institution Created",
-        resource: `Institution: ${institution.name}`,
-        details: JSON.stringify(data),
-        ipAddress: "—",
-        status: "success",
-      });
-
-      return institution.id;
+      return newId;
     } catch (err) {
       handleActionError(err, "Failed to Create Institution");
       return null;
@@ -222,14 +233,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setInstitutions(prev => prev.map(inst => (inst.id === id ? res.data.institution : inst)));
 
       addToast({ type: "success", title: "Institution Updated", message: "Changes have been saved." });
-      addAuditLog({
-        user: currentUser,
-        action: "Institution Updated",
-        resource: `Institution #${id}`,
-        details: JSON.stringify(updates),
-        ipAddress: "—",
-        status: "success",
-      });
+      refreshAuditLogs();
     } catch (err) {
       handleActionError(err, "Failed to Update Institution");
     }
@@ -238,35 +242,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const setInstitutionStatusAction = async (
     id: string,
     status: "active" | "suspended" | "archived",
-    successTitle: string,
-    auditAction: string
+    successTitle: string
   ): Promise<void> => {
     try {
       const res = await superAdminApi.patch<{ data: { institution: Institution } }>(`/institutions/${id}/status`, { status });
       setInstitutions(prev => prev.map(inst => (inst.id === id ? res.data.institution : inst)));
 
       addToast({ type: "success", title: successTitle, message: `Institution is now ${status}.` });
-      addAuditLog({
-        user: currentUser,
-        action: auditAction,
-        resource: `Institution #${id}`,
-        details: `Status changed to ${status}`,
-        ipAddress: "—",
-        status: status === "suspended" ? "warning" : "success",
-      });
+      refreshAuditLogs();
     } catch (err) {
       handleActionError(err, `Failed to ${successTitle}`);
     }
   };
 
   const suspendInstitution = (id: string, _reason: string) =>
-    setInstitutionStatusAction(id, "suspended", "Institution Suspended", "Institution Suspended");
+    setInstitutionStatusAction(id, "suspended", "Institution Suspended");
 
   const resumeInstitution = (id: string) =>
-    setInstitutionStatusAction(id, "active", "Institution Resumed", "Institution Resumed");
+    setInstitutionStatusAction(id, "active", "Institution Resumed");
 
   const archiveInstitution = (id: string) =>
-    setInstitutionStatusAction(id, "archived", "Institution Archived", "Institution Archived");
+    setInstitutionStatusAction(id, "archived", "Institution Archived");
 
   const changeInstitutionPlan = async (id: string, planId: string): Promise<void> => {
     try {
@@ -274,14 +270,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setInstitutions(prev => prev.map(inst => (inst.id === id ? res.data.institution : inst)));
 
       addToast({ type: "success", title: "Plan Changed", message: `Institution is now on the "${res.data.institution.plan}" plan.` });
-      addAuditLog({
-        user: currentUser,
-        action: "Institution Plan Changed",
-        resource: `Institution #${id}`,
-        details: `Changed to plan ${planId}`,
-        ipAddress: "—",
-        status: "success",
-      });
+      refreshAuditLogs();
     } catch (err) {
       handleActionError(err, "Failed to Change Plan");
     }
@@ -293,14 +282,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setInstitutions(prev => prev.map(inst => (inst.id === id ? res.data.institution : inst)));
 
       addToast({ type: "success", title: "Feature Toggled", message: `"${feature}" updated for this institution.` });
-      addAuditLog({
-        user: currentUser,
-        action: "Institution Feature Toggled",
-        resource: `Institution #${id}`,
-        details: `Toggled feature: ${feature}`,
-        ipAddress: "—",
-        status: "success",
-      });
+      refreshAuditLogs();
     } catch (err) {
       handleActionError(err, "Failed to Toggle Feature");
     }
@@ -312,23 +294,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const findUserRole = (id: string): string | null => users.find(u => u.id === id)?.role ?? null;
 
-  const updateUser = async (id: string, updates: Partial<User>): Promise<void> => {
-    // NOTE: there is currently no generic "update user profile" endpoint on
-    // the backend (only status/force-logout/reset-password are implemented).
-    // We still update local state optimistically so the UI reflects intent,
-    // but flag this clearly rather than pretending it persisted.
-    setUsers(prev => prev.map(u => (u.id === id ? { ...u, ...updates } : u)));
-    addToast({
-      type: "warning",
-      title: "Saved Locally Only",
-      message: "Profile-field editing isn't wired to the backend yet — only status, force-logout, and password reset are.",
-    });
-  };
-
   const setUserStatusAction = async (
     id: string,
     isActive: boolean,
-    successTitle: string
+    successTitle: string,
+    reason?: string
   ): Promise<void> => {
     const role = findUserRole(id);
     if (!role) {
@@ -336,24 +306,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return;
     }
     try {
-      await superAdminApi.patch(`/users/${role}/${id}/status`, { isActive });
+      await superAdminApi.patch(`/users/${role}/${id}/status`, { isActive, reason });
       setUsers(prev => prev.map(u => (u.id === id ? { ...u, status: isActive ? "active" : "suspended" } : u)));
 
       addToast({ type: "success", title: successTitle, message: `User is now ${isActive ? "active" : "suspended"}.` });
-      addAuditLog({
-        user: currentUser,
-        action: successTitle,
-        resource: `User #${id}`,
-        details: `Status set to ${isActive ? "active" : "suspended"}`,
-        ipAddress: "—",
-        status: isActive ? "success" : "warning",
-      });
+      refreshAuditLogs();
     } catch (err) {
       handleActionError(err, `Failed to ${successTitle}`);
     }
   };
 
-  const suspendUser = (id: string, _reason: string) => setUserStatusAction(id, false, "User Suspended");
+  const suspendUser = (id: string, reason: string) => setUserStatusAction(id, false, "User Suspended", reason);
   const activateUser = (id: string) => setUserStatusAction(id, true, "User Activated");
 
   const forceLogout = async (id: string): Promise<void> => {
@@ -365,14 +328,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     try {
       await superAdminApi.post(`/users/${role}/${id}/force-logout`, {});
       addToast({ type: "success", title: "User Logged Out", message: "All active sessions for this user have been revoked." });
-      addAuditLog({
-        user: currentUser,
-        action: "User Force Logout",
-        resource: `User #${id}`,
-        details: "All refresh tokens revoked",
-        ipAddress: "—",
-        status: "warning",
-      });
+      refreshAuditLogs();
     } catch (err) {
       handleActionError(err, "Failed to Force Logout");
     }
@@ -385,16 +341,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return;
     }
     try {
-      await superAdminApi.post(`/users/${role}/${id}/reset-password`, {});
-      addToast({ type: "success", title: "Password Reset", message: "A temporary password has been emailed to the user." });
-      addAuditLog({
-        user: currentUser,
-        action: "User Password Reset",
-        resource: `User #${id}`,
-        details: "Temporary password issued via email",
-        ipAddress: "—",
-        status: "warning",
+      const res = await superAdminApi.post<{ message: string; data: { temporaryPassword: string; emailed: boolean } }>(`/users/${role}/${id}/reset-password`, {});
+      const user = users.find((u) => u.id === id);
+      setIssuedCredentials({
+        title: "Password reset",
+        name: user?.name || "User",
+        email: user?.email || "",
+        temporaryPassword: res.data.temporaryPassword,
+        emailed: res.data.emailed,
       });
+      addToast({ type: "success", title: "Password Reset", message: res.message });
+      refreshAuditLogs();
     } catch (err) {
       handleActionError(err, "Failed to Reset Password");
     }
@@ -408,14 +365,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setPlans(prev => [...prev, res.data.plan]);
 
       addToast({ type: "success", title: "Plan Created", message: `Plan "${plan.name}" has been created successfully.` });
-      addAuditLog({
-        user: currentUser,
-        action: "Plan Created",
-        resource: `Plan: ${plan.name}`,
-        details: JSON.stringify(plan),
-        ipAddress: "—",
-        status: "success",
-      });
+      refreshAuditLogs();
     } catch (err) {
       handleActionError(err, "Failed to Create Plan");
     }
@@ -427,14 +377,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setPlans(prev => prev.map(p => (p.id === id ? res.data.plan : p)));
 
       addToast({ type: "success", title: "Plan Updated", message: "Plan has been updated successfully." });
-      addAuditLog({
-        user: currentUser,
-        action: "Plan Updated",
-        resource: `Plan #${id}`,
-        details: JSON.stringify(updates),
-        ipAddress: "—",
-        status: "success",
-      });
+      refreshAuditLogs();
     } catch (err) {
       handleActionError(err, "Failed to Update Plan");
     }
@@ -457,19 +400,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
     archiveInstitution,
     changeInstitutionPlan,
     toggleInstitutionFeature,
-    updateUser,
     suspendUser,
     activateUser,
     forceLogout,
     resetUserPassword,
     createPlan,
     updatePlan,
-    addAuditLog,
+    refreshAuditLogs,
     toasts,
     addToast,
     removeToast,
     currentUser,
     environment,
+    issuedCredentials,
+    clearIssuedCredentials,
   };
 
   const institutionsValue = {
@@ -485,7 +429,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const usersValue = {
     users,
-    updateUser,
     suspendUser,
     activateUser,
     forceLogout,
@@ -500,7 +443,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const auditValue = {
     auditLogs,
-    addAuditLog,
+    refreshAuditLogs,
   };
 
   const toastsValue = {

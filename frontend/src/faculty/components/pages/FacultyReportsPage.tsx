@@ -59,7 +59,8 @@ export function FacultyReportsPage() {
             {batchReports.length === 0 ? (
               <p className="px-5 py-8 text-[13px] text-[#9ca3af] text-center">No batches assigned yet.</p>
             ) : (
-              <table className="w-full">
+              <div className="overflow-x-auto">
+              <table className="w-full min-w-[480px]">
                 <thead className="bg-[#f9fafb] border-b border-[#e5e7eb]">
                   <tr>
                     <th className="px-4 py-2.5 text-left text-[11px] text-[#6b7280] uppercase tracking-wider">Batch</th>
@@ -85,6 +86,7 @@ export function FacultyReportsPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             )}
           </div>
 
@@ -95,7 +97,8 @@ export function FacultyReportsPage() {
             {subjectReports.length === 0 ? (
               <p className="px-5 py-8 text-[13px] text-[#9ca3af] text-center">No subjects assigned yet.</p>
             ) : (
-              <table className="w-full">
+              <div className="overflow-x-auto">
+              <table className="w-full min-w-[480px]">
                 <thead className="bg-[#f9fafb] border-b border-[#e5e7eb]">
                   <tr>
                     <th className="px-4 py-2.5 text-left text-[11px] text-[#6b7280] uppercase tracking-wider">Subject</th>
@@ -115,6 +118,7 @@ export function FacultyReportsPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             )}
           </div>
         </>

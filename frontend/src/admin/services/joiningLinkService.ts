@@ -36,3 +36,31 @@ export async function sendJoiningLinkEmail(linkId: string, token: string): Promi
   );
   return res.message;
 }
+
+/** A joining link as listed for admins (the token itself is never returned). */
+export interface JoiningLinkSummary {
+  id: string;
+  name: string;
+  rollNo: string;
+  email: string | null;
+  batchId: string;
+  streamId: string;
+  expiresAt: string;
+  createdAt: string;
+  createdByAdminName: string | null;
+  isUsed: boolean;
+  usedAt: string | null;
+  isRevoked: boolean;
+  isExpired: boolean;
+}
+
+// GET /api/admin/joining-links — newest first, this institution only.
+export async function listJoiningLinks(): Promise<JoiningLinkSummary[]> {
+  const res = await adminApi.get<ApiResponse<{ joiningLinks: JoiningLinkSummary[] }>>('/joining-links');
+  return res.data.joiningLinks;
+}
+
+// PATCH /api/admin/joining-links/:id/revoke — the link stops working at once.
+export async function revokeJoiningLink(id: string): Promise<void> {
+  await adminApi.patch(`/joining-links/${encodeURIComponent(id)}/revoke`, {});
+}

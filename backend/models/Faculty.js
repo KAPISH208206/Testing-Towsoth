@@ -15,7 +15,12 @@ const facultySchema = new mongoose.Schema({
   institutionId: { type: String, default: null },
   avatar: { type: String, default: null },
   isActive: { type: Boolean, default: true },
+  platformSuspended: { type: Boolean, default: false }, // Super Admin hold — see Student.js
   lastLoginAt: { type: Date, default: null },
+  // Access tokens issued before this instant are rejected (password change/reset, force logout).
+  sessionsInvalidatedAt: { type: Date, default: null },
+  // Set for admin-issued temporary passwords; cleared on first password change.
+  mustChangePassword: { type: Boolean, default: false },
 }, { timestamps: true });
 
 facultySchema.pre("save", async function (next) {

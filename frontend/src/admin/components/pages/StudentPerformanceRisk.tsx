@@ -3,14 +3,15 @@ import { Search, GraduationCap, ArrowLeft, AlertTriangle, TrendingUp, Calendar, 
 import { useData } from '../../contexts/DataContext';
 import { adminApi } from '../../services/apiClient';
 import type { Student } from '../../data/entities';
+import { averageOf, formatMetric } from '../../utils/calculations';
 
 interface RiskProfile {
   student: Student;
   batchName: string;
-  attendance: number;
-  gpa: number;
-  assessmentCompletion: number;
-  engagementScore: number;
+  attendance: number | null;
+  gpa: number | null;
+  assessmentCompletion: number | null;
+  engagementScore: number | null;
   riskLevel: 'Low' | 'Medium' | 'High';
   riskReasons: string[];
 }
@@ -24,6 +25,7 @@ export function StudentPerformanceRisk() {
     getStudentGPA,
     getStudentAttendance,
     getStudentRiskLevel,
+    setStudentRiskFlag,
   } = useData();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -44,29 +46,32 @@ export function StudentPerformanceRisk() {
     const attendance = getStudentAttendance(student.id);
     const gpa = getStudentGPA(student.id);
 
-    const batchAssessmentIds = assessments.filter((a) => a.batchId === student.batchId).map((a) => a.id);
+    // Only assessments whose date has passed can be missing a mark.
+    const today = new Date().toISOString().slice(0, 10);
+    const batchAssessmentIds = assessments
+      .filter((a) => a.batchId === student.batchId && a.date <= today)
+      .map((a) => a.id);
     const submittedCount = assessmentMarks.filter(
       (m) => m.studentId === student.id && batchAssessmentIds.includes(m.assessmentId)
     ).length;
     const assessmentCompletion = batchAssessmentIds.length
       ? Math.round((submittedCount / batchAssessmentIds.length) * 100)
-      : 100; // no assessments yet for this batch — nothing to be behind on
+      : null; // no past assessments for this batch yet
 
-    // Composite of two real signals, not an independent metric — engagement
-    // isn't separately tracked anywhere, so this is the most honest
-    // available proxy rather than a fabricated number.
-    const engagementScore = Math.round((attendance + assessmentCompletion) / 2);
+    // Composite of the real signals that exist, not an independent metric —
+    // engagement isn't separately tracked anywhere.
+    const engagementScore = averageOf([attendance, assessmentCompletion]);
 
     const computedRisk = getStudentRiskLevel(student.id);
     const riskLevel: 'Low' | 'Medium' | 'High' = student.manualRiskFlag ? 'High' : computedRisk;
 
     const riskReasons: string[] = [];
     if (student.manualRiskFlag) riskReasons.push('Manually flagged by an administrator');
-    if (attendance < 70) riskReasons.push(`Low attendance (${attendance.toFixed(1)}%, below 70%)`);
-    else if (attendance < 80) riskReasons.push(`Attendance below target (${attendance.toFixed(1)}%, target 85%)`);
-    if (gpa < 6.0) riskReasons.push(`GPA below 6.0 (currently ${gpa.toFixed(1)})`);
-    else if (gpa < 7.5) riskReasons.push(`GPA below target (currently ${gpa.toFixed(1)}, target 7.5)`);
-    if (assessmentCompletion < 75) riskReasons.push(`Low assessment completion (${assessmentCompletion}%)`);
+    if (attendance !== null && attendance < 70) riskReasons.push(`Low attendance (${attendance.toFixed(1)}%, below 70%)`);
+    else if (attendance !== null && attendance < 80) riskReasons.push(`Attendance below target (${attendance.toFixed(1)}%, target 85%)`);
+    if (gpa !== null && gpa < 6.0) riskReasons.push(`GPA below 6.0 (currently ${gpa.toFixed(1)})`);
+    else if (gpa !== null && gpa < 7.5) riskReasons.push(`GPA below target (currently ${gpa.toFixed(1)}, target 7.5)`);
+    if (assessmentCompletion !== null && assessmentCompletion < 75) riskReasons.push(`Marks recorded for only ${assessmentCompletion}% of past assessments`);
 
     return {
       student,
@@ -98,8 +103,7 @@ export function StudentPerformanceRisk() {
     setActionMessage(null);
     try {
       const nextFlag = !selectedProfile.student.manualRiskFlag;
-      await adminApi.patch(`/data/students/${selectedProfile.student.id}/risk-flag`, { flagged: nextFlag });
-      selectedProfile.student.manualRiskFlag = nextFlag; // reflect immediately; full refresh happens on next data reload
+      await setStudentRiskFlag(selectedProfile.student.id, nextFlag);
       setActionMessage(nextFlag ? 'Student flagged as at risk.' : 'Risk flag removed.');
     } catch (err) {
       setActionMessage(err instanceof Error ? err.message : 'Failed to update risk flag.');
@@ -113,7 +117,7 @@ export function StudentPerformanceRisk() {
     setIsNotifying(true);
     setActionMessage(null);
     try {
-      const res = await adminApi.post<{ message: string }>(`/data/students/${selectedProfile.student.id}/notify-faculty`, {});
+      const res = await adminApi.post<{ message: string }>(`/students/${selectedProfile.student.id}/notify-faculty`, {});
       setActionMessage(res.message || 'Faculty notified.');
     } catch (err) {
       setActionMessage(err instanceof Error ? err.message : 'Failed to notify faculty.');
@@ -182,8 +186,8 @@ export function StudentPerformanceRisk() {
               </div>
               <div className="text-[11px] text-[#6b7280] uppercase tracking-wider">Attendance</div>
             </div>
-            <div className="text-[32px] text-[#111827] leading-none mb-1">{attendance.toFixed(1)}%</div>
-            <div className={`text-[12px] ${attendance >= 85 ? 'text-[#059669]' : 'text-[#dc2626]'}`}>Target: 85%</div>
+            <div className="text-[32px] text-[#111827] leading-none mb-1">{formatMetric(attendance, 1, '%')}</div>
+            <div className={`text-[12px] ${attendance === null ? 'text-[#9ca3af]' : attendance >= 85 ? 'text-[#059669]' : 'text-[#dc2626]'}`}>{attendance === null ? 'No classes marked yet' : 'Target: 85%'}</div>
           </div>
 
           <div className="bg-white border border-[#d1d5db] p-5">
@@ -193,8 +197,8 @@ export function StudentPerformanceRisk() {
               </div>
               <div className="text-[11px] text-[#6b7280] uppercase tracking-wider">GPA</div>
             </div>
-            <div className="text-[32px] text-[#111827] leading-none mb-1">{gpa.toFixed(1)}</div>
-            <div className={`text-[12px] ${gpa >= 7.5 ? 'text-[#059669]' : 'text-[#dc2626]'}`}>Target: 7.5</div>
+            <div className="text-[32px] text-[#111827] leading-none mb-1">{formatMetric(gpa)}</div>
+            <div className={`text-[12px] ${gpa === null ? 'text-[#9ca3af]' : gpa >= 7.5 ? 'text-[#059669]' : 'text-[#dc2626]'}`}>{gpa === null ? 'Nothing graded yet' : 'Target: 7.5'}</div>
           </div>
 
           <div className="bg-white border border-[#d1d5db] p-5">
@@ -204,8 +208,8 @@ export function StudentPerformanceRisk() {
               </div>
               <div className="text-[11px] text-[#6b7280] uppercase tracking-wider">Assessment Completion</div>
             </div>
-            <div className="text-[32px] text-[#111827] leading-none mb-1">{assessmentCompletion}%</div>
-            <div className={`text-[12px] ${assessmentCompletion >= 90 ? 'text-[#059669]' : 'text-[#dc2626]'}`}>Target: 90%</div>
+            <div className="text-[32px] text-[#111827] leading-none mb-1">{formatMetric(assessmentCompletion, 0, '%')}</div>
+            <div className={`text-[12px] ${assessmentCompletion === null ? 'text-[#9ca3af]' : assessmentCompletion >= 90 ? 'text-[#059669]' : 'text-[#dc2626]'}`}>{assessmentCompletion === null ? 'No past assessments' : 'Target: 90%'}</div>
           </div>
 
           <div className="bg-white border border-[#d1d5db] p-5">
@@ -215,8 +219,8 @@ export function StudentPerformanceRisk() {
               </div>
               <div className="text-[11px] text-[#6b7280] uppercase tracking-wider">Engagement Score</div>
             </div>
-            <div className="text-[32px] text-[#111827] leading-none mb-1">{engagementScore}%</div>
-            <div className={`text-[12px] ${engagementScore >= 80 ? 'text-[#059669]' : 'text-[#dc2626]'}`}>Target: 80%</div>
+            <div className="text-[32px] text-[#111827] leading-none mb-1">{formatMetric(engagementScore, 0, '%')}</div>
+            <div className={`text-[12px] ${engagementScore === null ? 'text-[#9ca3af]' : engagementScore >= 80 ? 'text-[#059669]' : 'text-[#dc2626]'}`}>{engagementScore === null ? 'No data yet' : 'Target: 80%'}</div>
             <div className="text-[10px] text-[#9ca3af] mt-1">Composite of attendance + assessment completion</div>
           </div>
         </div>
@@ -357,8 +361,8 @@ export function StudentPerformanceRisk() {
                   <p className="text-[11px] text-[#6b7280]">{profile.student.rollNo}</p>
                 </td>
                 <td className="px-4 py-3 text-[13px] text-[#374151]">{profile.batchName}</td>
-                <td className="px-4 py-3 text-[13px] text-[#374151]">{profile.attendance.toFixed(1)}%</td>
-                <td className="px-4 py-3 text-[13px] text-[#374151]">{profile.gpa.toFixed(1)}</td>
+                <td className="px-4 py-3 text-[13px] text-[#374151]">{formatMetric(profile.attendance, 1, '%')}</td>
+                <td className="px-4 py-3 text-[13px] text-[#374151]">{formatMetric(profile.gpa)}</td>
                 <td className="px-4 py-3">
                   <span
                     className={`px-2 py-1 text-[11px] border ${

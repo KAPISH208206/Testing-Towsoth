@@ -1,4 +1,5 @@
-import { ClipboardCheck, Calendar, FileText, TrendingUp, AlertCircle, Target, ArrowLeft } from 'lucide-react';
+import { ClipboardCheck, ClipboardList, Calendar, FileText, TrendingUp, AlertCircle, Target, ArrowLeft } from 'lucide-react';
+import { useInstitutionProfile } from '../../../../services/institutionProfile';
 
 interface TestsGuidelinesSidebarProps {
   currentSection: string;
@@ -8,12 +9,15 @@ interface TestsGuidelinesSidebarProps {
 }
 
 export function TestsGuidelinesSidebar({ currentSection, onSectionChange, collapsed, onNavigateToDashboard }: TestsGuidelinesSidebarProps) {
+  // Named and shown the way the institution's template says.
+  const { template } = useInstitutionProfile().profile;
   const sections = [
+    { id: 'class-results', label: template.labels.results, icon: ClipboardList },
     { id: 'upcoming', label: 'Upcoming Tests', icon: Calendar },
-    { id: 'pyq', label: 'PYQ Solver', icon: FileText },
-    { id: 'results', label: 'Recent Results', icon: TrendingUp },
+    ...(template.features.previousPapers ? [{ id: 'pyq', label: template.labels.previousPapers, icon: FileText }] : []),
+    { id: 'results', label: 'Recent Test Scores', icon: TrendingUp },
     { id: 'mistakes', label: 'Mistake Analysis', icon: AlertCircle },
-    { id: 'fix-plans', label: 'AI Fix Plans', icon: Target },
+    { id: 'fix-plans', label: 'Fix Plans', icon: Target },
   ];
 
   return (
@@ -81,7 +85,7 @@ export function TestsGuidelinesSidebar({ currentSection, onSectionChange, collap
           <div>
             <div className="flex items-center gap-2 mb-1">
               <ClipboardCheck className="w-4 h-4" style={{ color: 'var(--text-tertiary)' }} />
-              <div className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>Tests & Guidelines</div>
+              <div className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>Tests & Results</div>
             </div>
             <div className="text-[10px]" style={{ color: 'var(--text-tertiary)' }}>Performance Mode</div>
           </div>

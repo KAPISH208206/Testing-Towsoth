@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Search, Command, ArrowRight, Clock, Star, Hash, Settings, Users, BookOpen, BarChart3, Calendar, Upload, GraduationCap, UserCog, Briefcase, TrendingUp, Bell, Database } from 'lucide-react';
+import { Search, ArrowRight, Clock, Star, Hash, Settings, Users, BookOpen, BarChart3, Calendar, Upload, GraduationCap, UserCog, Briefcase, TrendingUp, Bell, Database } from 'lucide-react';
 
 interface CommandItem {
   id: string;
@@ -390,7 +390,7 @@ export function CommandPalette({ onNavigate }: CommandPaletteProps) {
           {Object.entries(groupedCommands).map(([category, items]) => (
             <div key={category} className="p-2">
               <p className="px-3 py-2 text-[10px] text-[#9ca3af] uppercase tracking-wider">{category}</p>
-              {items.map((cmd, idx) => {
+              {items.map((cmd) => {
                 const globalIndex = filteredCommands.indexOf(cmd);
                 return (
                   <button

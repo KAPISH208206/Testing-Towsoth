@@ -23,10 +23,10 @@ export function FacultyAttendancePage() {
   useEffect(() => {
     if (!assignment) return;
     setIsLoadingRoster(true);
-    getAttendance(assignment.batchId, date)
+    getAttendance(assignment.batchId, assignment.subjectId, date)
       .then(setRoster)
       .finally(() => setIsLoadingRoster(false));
-  }, [assignment?.batchId, date]);
+  }, [assignment?.batchId, assignment?.subjectId, date]);
 
   const setStatus = (studentId: string, status: string) => {
     setRoster((prev) => prev.map((r) => (r.studentId === studentId ? { ...r, status } : r)));

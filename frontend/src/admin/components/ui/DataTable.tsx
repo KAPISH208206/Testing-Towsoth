@@ -1,13 +1,13 @@
 import type { ReactNode } from 'react';
 
-interface Column<RowData extends Record<string, ReactNode>> {
+interface Column<RowData extends object> {
   key: keyof RowData & string;
   label: string;
   width?: string;
   align?: 'left' | 'center' | 'right';
 }
 
-interface DataTableProps<RowData extends Record<string, ReactNode>> {
+interface DataTableProps<RowData extends object> {
   columns: Column<RowData>[];
   data: RowData[];
   onRowClick?: (row: RowData) => void;
@@ -19,7 +19,7 @@ const alignClasses = {
   right: 'text-right',
 } as const;
 
-export function DataTable<RowData extends Record<string, ReactNode>>({
+export function DataTable<RowData extends object>({
   columns,
   data,
   onRowClick,
@@ -43,8 +43,10 @@ export function DataTable<RowData extends Record<string, ReactNode>>({
         <tbody>
           {data.map((row, index) => (
             <tr
-              key={index}
+              key={String((row as { id?: unknown }).id ?? index)}
               onClick={() => onRowClick?.(row)}
+              onKeyDown={onRowClick ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onRowClick(row); } } : undefined}
+              tabIndex={onRowClick ? 0 : undefined}
               className={`border-b border-[#e5e7eb] ${onRowClick ? 'cursor-pointer hover:bg-[#f9fafb]' : ''}`}
             >
               {columns.map((col) => (
@@ -52,7 +54,7 @@ export function DataTable<RowData extends Record<string, ReactNode>>({
                   key={col.key}
                   className={`px-4 py-3 text-[13px] text-[#374151] ${alignClasses[col.align || 'left']}`}
                 >
-                  {row[col.key]}
+                  {row[col.key] as ReactNode}
                 </td>
               ))}
             </tr>

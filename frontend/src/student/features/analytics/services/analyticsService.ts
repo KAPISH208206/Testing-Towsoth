@@ -1,7 +1,2 @@
-export {
-  getActivityDistributionData,
-  getConceptProgressData,
-  getDailyActivityData,
-  getSubjectData,
-  getWeeklyProgressData,
-} from "@/services/analyticsService";
+export { getAnalytics } from "@/services/analyticsService";
+export type { AnalyticsData } from "@/services/analyticsService";

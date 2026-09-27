@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { ArrowRight, CheckCircle, History } from 'lucide-react';
 import { DataTable, type DataTableColumn } from '../../components/shared/DataTable';
 import { PageHeader } from '../../components/shared/PageHeader';
@@ -67,10 +68,6 @@ export function DashboardPage({
   const {
     visibleActionCards,
     filteredActivityItems,
-    searchQuery,
-    setSearchQuery,
-    selectedFilter,
-    setSelectedFilter,
     dismissActionCard,
     navigateTo,
   } = useDashboardViewModel({
@@ -79,6 +76,7 @@ export function DashboardPage({
     activityFilterOptions: data.activityFilterOptions,
     onNavigate,
   });
+  const [showAllActivity, setShowAllActivity] = useState(false);
 
   return (
     <main className="p-4 sm:p-6">
@@ -118,14 +116,6 @@ export function DashboardPage({
                 <h2 id="needs-attention-heading" className="text-[14px] font-medium text-[#111827] sm:text-[15px]">
                   Needs Attention
                 </h2>
-                <button
-                  type="button"
-                  onClick={() => navigateTo('/notifications')}
-                  className="flex items-center gap-1 text-[12px] text-[#3b82f6] hover:underline"
-                >
-                  View All
-                  <ArrowRight className="h-3 w-3" />
-                </button>
               </div>
 
               {visibleActionCards.length ? (
@@ -209,19 +199,22 @@ export function DashboardPage({
                   Recent Activity
                 </h2>
               </div>
-              <button
-                type="button"
-                onClick={() => navigateTo('/activity')}
-                className="text-[12px] text-[#3b82f6] hover:underline"
-              >
-                View All
-              </button>
+              {filteredActivityItems.length > 8 ? (
+                <button
+                  type="button"
+                  onClick={() => setShowAllActivity((v) => !v)}
+                  aria-expanded={showAllActivity}
+                  className="text-[12px] text-[#3b82f6] hover:underline"
+                >
+                  {showAllActivity ? 'Show less' : `View all (${filteredActivityItems.length})`}
+                </button>
+              ) : null}
             </div>
 
             <DataTable
               caption="Recent administrative activity"
               columns={activityColumns}
-              rows={filteredActivityItems}
+              rows={showAllActivity ? filteredActivityItems : filteredActivityItems.slice(0, 8)}
               getRowKey={(row) => row.id}
               emptyState={
                 <EmptyState

@@ -1,36 +1,19 @@
+const { sendError, sendServerError } = require("../utils/apiResponse");
+
 /**
  * globalErrorHandler
- * Catches any error thrown inside route handlers.
+ * Catches any error thrown inside route handlers (or passed to next(err)).
  * Must be registered LAST in Express middleware chain.
  */
+// eslint-disable-next-line no-unused-vars
 const globalErrorHandler = (err, req, res, next) => {
-  console.error(`[ERROR] ${req.method} ${req.originalUrl} →`, err.message);
-
-  // Mongoose validation error
-  if (err.name === "ValidationError") {
-    const messages = Object.values(err.errors).map((e) => e.message);
-    return res.status(400).json({ success: false, message: messages.join(", ") });
-  }
-
-  // Mongoose duplicate key (e.g. email already exists)
-  if (err.code === 11000) {
-    const field = Object.keys(err.keyValue)[0];
-    return res.status(409).json({
-      success: false,
-      message: `${field} already exists.`,
-    });
-  }
-
-  // JWT errors (shouldn't reach here, but just in case)
-  if (err.name === "JsonWebTokenError") {
-    return res.status(401).json({ success: false, message: "Invalid token." });
-  }
-
-  // Default 500
-  return res.status(err.statusCode || 500).json({
-    success: false,
-    message: err.message || "Internal server error.",
-  });
+  // Malformed JSON body (express.json) / oversized payload
+  if (err.type === "entity.parse.failed") return sendError(res, 400, "Request body is not valid JSON.");
+  if (err.type === "entity.too.large") return sendError(res, 413, "Request body is too large.");
+  // CORS rejection from the cors() origin callback
+  if (err.message && err.message.startsWith("CORS:")) return sendError(res, 403, "Origin not allowed.");
+  if (err.name === "JsonWebTokenError" || err.name === "TokenExpiredError") return sendError(res, 401, "Invalid token.");
+  return sendServerError(res, err);
 };
 
 /**

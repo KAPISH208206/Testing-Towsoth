@@ -4,7 +4,7 @@ import { getRecentTestResults } from "@/features/tests/services";
 export function useRecentTests() {
   return useQuery({
     queryKey: ["tests", "recent-results"],
-    queryFn: getRecentTestResults,
+    queryFn: () => getRecentTestResults(),
     staleTime: 60_000,
   });
 }

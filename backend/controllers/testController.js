@@ -3,7 +3,8 @@ const WeakTopic = require("../models/WeakTopic");
 const FixPlan = require("../models/FixPlan");
 const Subject = require("../models/Subject");
 const { generateFixPlan } = require("../utils/fixPlanGenerator");
-const { sendSuccess, sendError } = require("../utils/apiResponse");
+const { studentContentScope } = require("../utils/institutionScope");
+const { sendSuccess, sendError, sendServerError } = require("../utils/apiResponse");
 const Task = require("../models/Task");
 
 // GET /api/tests/pyq-sets
@@ -11,13 +12,13 @@ const Task = require("../models/Task");
 const getPYQSets = async (req, res) => {
   try {
     const Content = require("../models/Content");
-    const docs = await Content.find({ category: "pyq_set", isActive: true })
+    const docs = await Content.find({ category: "pyq_set", isActive: true, ...studentContentScope(req) })
       .sort({ sortOrder: 1 })
       .lean();
     const pyqSets = docs.map((d) => d.payload);
     return sendSuccess(res, 200, "PYQ sets", { pyqSets });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -34,7 +35,7 @@ const getUpcomingTests = async (req, res) => {
 
     return sendSuccess(res, 200, "Upcoming tests", { tests: upcoming });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -47,7 +48,7 @@ const getCompletedTests = async (req, res) => {
 
     return sendSuccess(res, 200, "Completed tests", { tests: results });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -55,20 +56,28 @@ const getCompletedTests = async (req, res) => {
 // Returns last 5 results with trend info (for analytics mini-chart)
 const getRecentResults = async (req, res) => {
   try {
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 10, 1), 50);
     const results = await TestResult.find({ studentId: req.user._id })
       .sort({ takenAt: -1 })
-      .limit(5)
-      .select("testName score percentile takenAt subjectName testType");
+      .limit(limit + 20) // extra history so each result can be compared with its previous attempt
+      .select("testName score maxScore percentile accuracy takenAt subjectName testType attemptNumber topicBreakdown weakConcepts fixPlanGenerated")
+      .lean();
 
-    // Compute trend vs previous
-    const withTrend = results.map((r, i) => ({
-      ...r.toObject(),
-      trend: i < results.length - 1 ? (r.score >= results[i + 1].score ? "up" : "down") : "up",
-    }));
+    // Change vs. the student's previous result in the same subject (real
+    // history, not position in this list). No previous result → no delta.
+    const withTrend = results.slice(0, limit).map((r, i) => {
+      const previous = results.slice(i + 1).find((p) => p.subjectName === r.subjectName);
+      const delta = previous ? Math.round((r.score - previous.score) * 10) / 10 : null;
+      return {
+        ...r,
+        trend: delta === null ? null : delta >= 0 ? "up" : "down",
+        improvement: delta === null ? null : `${delta >= 0 ? "+" : ""}${delta}`,
+      };
+    });
 
     return sendSuccess(res, 200, "Recent test results", { results: withTrend });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -126,14 +135,33 @@ const submitTestResult = async (req, res) => {
     // 4. Upsert weak topics — severity is now driven by how many times this
     // topic has actually been flagged (frequency), not by where it happened
     // to land in this one test's weakConcepts array.
-    for (const concept of weakConcepts) {
+    const accuracyByTopic = new Map(
+      (Array.isArray(topicBreakdown) ? topicBreakdown : [])
+        .filter((t) => t && typeof t.topic === "string" && Number.isFinite(Number(t.accuracy)))
+        .map((t) => [t.topic, Math.max(0, Math.min(100, Number(t.accuracy)))])
+    );
+    for (const concept of weakConcepts.filter((c) => typeof c === "string" && c.trim())) {
       const updated = await WeakTopic.findOneAndUpdate(
         { studentId, topic: concept, subjectName },
-        { $inc: { frequency: 1 }, $set: { lastSeenAt: new Date() } },
+        {
+          $inc: { frequency: 1 },
+          // Flagged again → it's weak again, even if previously resolved.
+          $set: { lastSeenAt: new Date(), isResolved: false, resolvedAt: null, ...(accuracyByTopic.has(concept) && { accuracy: accuracyByTopic.get(concept) }) },
+        },
         { upsert: true, new: true }
       );
       updated.severity = updated.frequency >= 3 ? "critical" : updated.frequency === 2 ? "moderate" : "mild";
       await updated.save();
+    }
+
+    // A previously weak topic answered well (≥70%) in this test is resolved.
+    const RESOLVE_AT = 70;
+    for (const [topic, accuracy] of accuracyByTopic) {
+      if (accuracy < RESOLVE_AT || weakConcepts.includes(topic)) continue;
+      await WeakTopic.updateOne(
+        { studentId, topic, subjectName, isResolved: false },
+        { $set: { isResolved: true, resolvedAt: new Date(), accuracy, lastSeenAt: new Date() } }
+      );
     }
 
     // 5. Update subject mastery
@@ -168,7 +196,7 @@ const submitTestResult = async (req, res) => {
       fixPlan,
     });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -184,11 +212,56 @@ const getFixPlan = async (req, res) => {
 
     return sendSuccess(res, 200, "Fix plan", { fixPlan });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
+  }
+};
+
+// GET /api/student/tests/fix-plans
+// The fix plans generated from this student's own test results.
+const listFixPlans = async (req, res) => {
+  try {
+    const plans = await FixPlan.find({ studentId: req.user._id }).sort({ isCompleted: 1, createdAt: -1 }).limit(30).lean();
+    const results = await TestResult.find({ _id: { $in: plans.map((p) => p.testResultId) } }).select("testName score takenAt").lean();
+    const byId = new Map(results.map((r) => [String(r._id), r]));
+    return sendSuccess(res, 200, "Fix plans", {
+      plans: plans.map((p) => {
+        const r = byId.get(String(p.testResultId));
+        return {
+          id: String(p._id),
+          subjectName: p.subjectName,
+          weakConcepts: p.weakConcepts,
+          steps: p.steps,
+          isCompleted: p.isCompleted,
+          completedAt: p.completedAt,
+          createdAt: p.createdAt,
+          testName: r?.testName || null,
+          testScore: r?.score ?? null,
+        };
+      }),
+    });
+  } catch (err) {
+    return sendServerError(res, err);
+  }
+};
+
+// PATCH /api/student/tests/fix-plans/:id/complete
+const completeFixPlan = async (req, res) => {
+  try {
+    const plan = await FixPlan.findOne({ _id: req.params.id, studentId: req.user._id });
+    if (!plan) return sendError(res, 404, "Fix plan not found.");
+    if (plan.isCompleted) return sendError(res, 400, "This fix plan is already complete.");
+    plan.isCompleted = true;
+    plan.completedAt = new Date();
+    await plan.save();
+    return sendSuccess(res, 200, "Fix plan completed", { id: String(plan._id), completedAt: plan.completedAt });
+  } catch (err) {
+    return sendServerError(res, err);
   }
 };
 
 module.exports = {
+  listFixPlans,
+  completeFixPlan,
   getPYQSets,
   getUpcomingTests,
   getCompletedTests,

@@ -29,7 +29,7 @@ export function useFacultyRatingData() {
   useEffect(() => {
     setIsLoading(true);
     adminApi
-      .get<ApiResponse<{ faculty: FacultyRatingRow[] }>>('/data/faculty-ratings')
+      .get<ApiResponse<{ faculty: FacultyRatingRow[] }>>('/faculty-ratings')
       .then((res) => setAllFaculty(res.data.faculty))
       .catch(() => {
         // Leave the list empty rather than blocking the page.

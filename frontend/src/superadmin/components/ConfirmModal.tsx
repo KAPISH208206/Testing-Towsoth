@@ -1,4 +1,5 @@
 import { AlertTriangle, X } from "lucide-react";
+import { useEscapeKey } from "../hooks/useEscapeKey";
 
 interface ConfirmModalProps {
   isOpen: boolean;
@@ -21,6 +22,7 @@ export function ConfirmModal({
   cancelText = "Cancel",
   variant = "warning",
 }: ConfirmModalProps) {
+  useEscapeKey(isOpen, onClose);
   if (!isOpen) return null;
 
   const handleConfirm = () => {

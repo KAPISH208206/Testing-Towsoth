@@ -1,17 +1,30 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { getTodayPoints, getWeeklyPoints, saveDailyPoints } from "@/features/planner/services";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { getTodayPoints, getWeeklyPoints, logStudyHours } from "@/features/planner/services";
 import type { DailyPoints } from "@/services/plannerService";
 
-export function usePlannerSummary() {
-  const todayPoints = useQuery<DailyPoints | null>({ queryKey: ["planner", "today-points"], queryFn: () => getTodayPoints() });
-  const weeklyPoints = useQuery<{ total: number; average: number; days: DailyPoints[] }>({ queryKey: ["planner", "weekly-points"], queryFn: () => getWeeklyPoints() });
+export const PLANNER_POINTS_KEY = ["planner", "points"] as const;
 
-  const savePoints = useMutation({
-    mutationFn: async (params: { points: number; tasksCompleted: number }) => {
-      await saveDailyPoints(params.points, params.tasksCompleted);
-      return true;
-    },
+export function usePlannerSummary() {
+  const queryClient = useQueryClient();
+  // Refreshed when the tab regains focus, when tasks change (see
+  // EnhancedDailyTaskSection), and at most once a minute otherwise.
+  const todayPoints = useQuery<DailyPoints | null>({
+    queryKey: [...PLANNER_POINTS_KEY, "today"],
+    queryFn: () => getTodayPoints(),
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+  });
+  const weeklyPoints = useQuery<{ total: number; average: number; days: DailyPoints[] }>({
+    queryKey: [...PLANNER_POINTS_KEY, "weekly"],
+    queryFn: () => getWeeklyPoints(),
+    staleTime: 30_000,
+    refetchInterval: 60_000,
   });
 
-  return { todayPoints, weeklyPoints, savePoints };
+  const logHours = useMutation({
+    mutationFn: (hours: number) => logStudyHours(hours),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: PLANNER_POINTS_KEY }),
+  });
+
+  return { todayPoints, weeklyPoints, logHours };
 }

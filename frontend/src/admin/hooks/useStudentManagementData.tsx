@@ -2,8 +2,9 @@ import { useMemo, useState } from 'react';
 import { TrendingDown, TrendingUp } from 'lucide-react';
 import { useData } from '../contexts/DataContext';
 import { buildStudentSummaryStats } from '../services/management/studentService';
+import { formatMetric } from '../utils/calculations';
 
-const formatPercent = (value: number): string => `${value.toFixed(1)}%`;
+const formatPercent = (value: number | null): string => formatMetric(value, 1, '%');
 
 export function useStudentManagementData() {
   const data = useData();
@@ -24,7 +25,7 @@ export function useStudentManagementData() {
         rollNo: student.rollNo,
         batch: batch?.name ?? 'Unknown',
         attendance: formatPercent(attendance),
-        performance: gpa.toFixed(1),
+        performance: formatMetric(gpa),
         status: student.status,
         risk,
         trend,

@@ -1,6 +1,6 @@
 const StrategyPost = require("../models/StrategyPost");
 const Subject = require("../models/Subject");
-const { sendSuccess, sendError } = require("../utils/apiResponse");
+const { sendSuccess, sendError, sendServerError } = require("../utils/apiResponse");
 const { institutionFilter, withInstitution } = require("../utils/institutionScope");
 
 const toId = (doc) => {
@@ -13,6 +13,9 @@ const toId = (doc) => {
 
 // ~200 words/minute, rounded up to a whole minute, minimum 1 — a
 // genuinely computed read time instead of an authored guess.
+// subjectName is user-written text — never use it as a raw pattern.
+const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 const computeReadTime = (body) => {
   const words = body.trim().split(/\s+/).filter(Boolean).length;
   return `${Math.max(1, Math.ceil(words / 200))} min`;
@@ -54,7 +57,7 @@ const getStrategyPosts = async (req, res) => {
 
     return sendSuccess(res, 200, "Strategy posts fetched", { posts: shaped });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -83,7 +86,7 @@ const createStrategyPost = async (req, res) => {
 
     return sendSuccess(res, 201, "Strategy post created", { post: toId(post) });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -99,7 +102,7 @@ const getStrategyPostDetail = async (req, res) => {
     }
 
     const authorSubjects = post.subjectName
-      ? await Subject.find({ studentId: post.authorId, name: { $regex: post.subjectName, $options: "i" } })
+      ? await Subject.find({ studentId: post.authorId, name: { $regex: escapeRegex(post.subjectName), $options: "i" } })
       : [];
     const verified = authorSubjects.some((s) => s.trend === "rising");
 
@@ -112,7 +115,7 @@ const getStrategyPostDetail = async (req, res) => {
 
     return sendSuccess(res, 200, "Strategy post fetched", { post: obj });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -128,7 +131,7 @@ const deleteStrategyPost = async (req, res) => {
     await StrategyPost.findByIdAndDelete(req.params.id);
     return sendSuccess(res, 200, "Post deleted");
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 

@@ -21,13 +21,6 @@ interface TestEntry {
   trendData: { test: string; score: number; percentile: number }[];
 }
 
-const CLUSTER_COLORS: Record<string, string> = {
-  Conceptual: '#dc2626',
-  Careless: '#f59e0b',
-  'Time Pressure': '#6b7280',
-  Default: '#6366f1',
-};
-
 export function EnhancedPerformanceAnalytics() {
   const [selectedTestId, setSelectedTestId] = useState<string | null>(null);
   const [testData, setTestData] = useState<Record<string, TestEntry>>({});
@@ -46,7 +39,7 @@ export function EnhancedPerformanceAnalytics() {
       percentile: number; accuracy: number; speed: number; weakConcepts: string[];
       topicBreakdown: Array<{ topic: string; correct: number; total: number; accuracy: number }>;
       marksLostReason: string; subjectName: string;
-    }> } }>('/tests/completed')
+    }> } }>('/student/tests/completed')
       .then((res) => {
         const tests = res.data.tests || [];
         const map: Record<string, TestEntry> = {};

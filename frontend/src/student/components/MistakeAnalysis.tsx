@@ -29,9 +29,9 @@ export function MistakeAnalysis({ onViewFixPlan }: MistakeAnalysisProps) {
 
   // Load real weak topics from API
   useEffect(() => {
-    api.get<{ success: boolean; data: { results: Array<{ weakConcepts: string[]; subjectName: string; marksLostReason: string; topicBreakdown: Array<{ topic: string; accuracy: number }> }> } }>('/tests/completed')
+    api.get<{ success: boolean; data: { tests: Array<{ weakConcepts: string[]; subjectName: string; marksLostReason: string; topicBreakdown: Array<{ topic: string; accuracy: number }> }> } }>('/student/tests/completed')
       .then((res) => {
-        const results = res.data.results || [];
+        const results = res.data.tests || [];
         // Aggregate weak concepts across all tests into clusters
         const clusterMap: Record<string, { topics: Set<string>; frequency: number; subject: string }> = {};
         results.forEach((r) => {

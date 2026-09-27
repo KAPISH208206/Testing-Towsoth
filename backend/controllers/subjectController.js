@@ -8,43 +8,35 @@ const Student = require("../models/Student");
 const SubjectAssignment = require("../models/SubjectAssignment");
 const Faculty = require("../models/Faculty");
 const { FacultyRating } = require("../models/EvaluationModels");
-const { sendSuccess, sendError } = require("../utils/apiResponse");
+const { sendSuccess, sendError, sendServerError } = require("../utils/apiResponse");
 
 // GET /api/subjects
 const getSubjects = async (req, res) => {
   try {
     let subjects = await Subject.find({ studentId: req.user._id }).sort({ name: 1 });
 
-    if (subjects.length === 0) {
-      // Nothing in the codebase ever creates a Subject doc up front — the
-      // test-submission flow only updates one if it already exists. First
-      // real visit to this page for any given student, seed one per real
-      // enrolled subject (their batch's subjects, plus stream-wide ones)
-      // so mastery/learningLoop start at a real zero instead of the page
-      // being permanently empty until a test happens to reference a name
-      // that was never seeded either.
-      const enrolledSubjects = await AdminSubject.find({
-        $or: [{ batchId: req.user.batchId }, { batchId: null, streamId: req.user.streamId }],
-      });
-
-      if (enrolledSubjects.length > 0) {
-        const seedDocs = enrolledSubjects.map((s) => ({
-          studentId: req.user._id,
-          name: s.name,
-        }));
-        try {
-          subjects = await Subject.insertMany(seedDocs, { ordered: false });
-        } catch {
-          // Duplicate-key races (two tabs loading this for the first time
-          // at once) are fine — just re-read whatever ended up there.
-          subjects = await Subject.find({ studentId: req.user._id }).sort({ name: 1 });
-        }
+    // Keep the student's list in step with what they're enrolled in: their
+    // batch's subjects plus stream-wide ones. Subjects added to the batch
+    // later, or picked up by moving to another batch, are added here;
+    // existing ones (and their progress history) are never removed.
+    const enrolledSubjects = await AdminSubject.find({
+      institutionId: req.user.institutionId ?? null,
+      $or: [{ batchId: req.user.batchId }, { batchId: null, streamId: req.user.streamId }],
+    }).select("name").lean();
+    const have = new Set(subjects.map((x) => x.name.toLowerCase()));
+    const missing = [...new Set(enrolledSubjects.map((x) => x.name))].filter((name) => !have.has(name.toLowerCase()));
+    if (missing.length > 0) {
+      try {
+        await Subject.insertMany(missing.map((name) => ({ studentId: req.user._id, name })), { ordered: false });
+      } catch {
+        // Duplicate-key races (two tabs loading at once) are fine.
       }
+      subjects = await Subject.find({ studentId: req.user._id }).sort({ name: 1 });
     }
 
     return sendSuccess(res, 200, "Subjects fetched", { subjects });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -60,7 +52,7 @@ const getSubjectById = async (req, res) => {
 
     return sendSuccess(res, 200, "Subject fetched", { subject });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -87,7 +79,7 @@ const updateLearningLoop = async (req, res) => {
 
     return sendSuccess(res, 200, "Learning loop updated", { subject });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -112,7 +104,7 @@ const updateMastery = async (req, res) => {
 
     return sendSuccess(res, 200, "Subject mastery updated", { subject });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -173,7 +165,7 @@ const getMySummary = async (req, res) => {
       completedToday: completedTodayCount,
     });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -217,7 +209,7 @@ const getMyFaculty = async (req, res) => {
 
     return sendSuccess(res, 200, "Faculty fetched", { faculty });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -263,7 +255,7 @@ const submitFacultyRating = async (req, res) => {
 
     return sendSuccess(res, 200, "Rating submitted", { overallRating });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }  
 };
 module.exports = { getSubjects, getSubjectById, updateLearningLoop, updateMastery, getMySummary, getMyFaculty, submitFacultyRating };

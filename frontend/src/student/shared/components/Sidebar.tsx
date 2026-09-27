@@ -1,3 +1,4 @@
+import { useProgressOverview, formatMinutes } from '@/services/progressService';
 import { 
   LayoutGrid,
   BookOpen,
@@ -48,6 +49,8 @@ interface SidebarProps {
 }
 
 export function Sidebar({ collapsed, onToggle, navigationItems, mobileOpen, onMobileClose }: SidebarProps) {
+  // Real study time today (logged hours + completed tasks).
+  const { data: progress } = useProgressOverview();
   const navigate = useNavigate();
   const location = useLocation();
   const { preferences } = usePreferences();
@@ -151,7 +154,7 @@ export function Sidebar({ collapsed, onToggle, navigationItems, mobileOpen, onMo
             <div className="absolute bottom-0 left-0 right-0 p-3 border-t border-slate-200 bg-slate-50">
               <div className="text-[9px] text-slate-500 uppercase tracking-wide mb-1 font-semibold">Study Session</div>
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-900">4h 23m</span>
+                <span className="text-xs font-bold text-slate-900">{progress ? formatMinutes(progress.studyTime.todayMinutes) : '—'}</span>
                 <span className="text-[10px] text-slate-600">Today</span>
               </div>
             </div>

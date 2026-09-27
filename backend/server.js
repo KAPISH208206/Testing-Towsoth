@@ -11,6 +11,7 @@ const connectDB = require("./db/connectDB");
 const bootstrapAccounts = require("./utils/bootstrapAccounts");
 const { loadSystemState } = require("./utils/systemState");
 const { notFound, globalErrorHandler } = require("./middleware/errorMiddleware");
+const { sanitizeRequest } = require("./middleware/sanitize");
 
 const authRoutes = require("./routes/authRoutes");
 const superAdminRoutes = require("./routes/superAdminRoutes");
@@ -28,44 +29,66 @@ const studentTaskRoutes = require("./routes/student_taskRoutes");
 const studentPlannerRoutes = require("./routes/student_plannerRoutes");
 const studentAnalyticsRoutes = require("./routes/student_analyticsRoutes");
 const studentLeaderboardRoutes = require("./routes/student_leaderboardRoutes");
+const studentResultsRoutes = require("./routes/student_resultsRoutes");
+const studentPeerRoutes = require("./routes/student_peerRoutes");
+const studentProgressRoutes = require("./routes/student_progressRoutes");
+const studentPreferencesRoutes = require("./routes/student_preferencesRoutes");
 const publicRoutes = require("./routes/publicRoutes");
 
+const { checkConfig } = require("./utils/configCheck");
+checkConfig();
+
 const app = express();
+
+// Behind Render/Vercel the client IP arrives in X-Forwarded-For; without
+// this every request looks like it comes from the proxy, which breaks
+// per-IP rate limiting and the IPs recorded in audit logs / sessions.
+app.set("trust proxy", Number(process.env.TRUST_PROXY_HOPS || 1));
+// Flat query strings only: "?role[$ne]=x" stays the literal string key
+// "role[$ne]" instead of becoming a Mongo operator object.
+app.set("query parser", "simple");
 
 // ── Security & parsing middleware ───────────────────────────
 app.use(helmet());
 app.use(morgan(process.env.NODE_ENV === "production" ? "combined" : "dev"));
+
+// Only exact, explicitly configured origins may make credentialed
+// requests. (A previous wildcard for "testing-towsoth-*.vercel.app"
+// let anyone who deployed a Vercel project with a matching name call
+// /api/auth/refresh with a victim's cookie and take over the session.)
+const allowedOrigins = (process.env.CLIENT_ORIGIN || "http://localhost:3000")
+  .split(",")
+  .map((o) => o.trim().replace(/\/$/, ""))
+  .filter(Boolean);
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow requests with no origin (Postman, curl, server-to-server)
-      if (!origin) return callback(null, true);
-
-      // CLIENT_ORIGIN supports comma-separated list:
-      // "http://localhost:3000,https://testing-towsoth-rsdx.vercel.app"
-      const allowed = (process.env.CLIENT_ORIGIN || "http://localhost:3000")
-  .split(",")
-  .map((o) => o.trim())
-  .filter(Boolean);
-
-const isVercelPreview =
-  /^https:\/\/testing-towsoth(?:-[a-z0-9-]+)*\.vercel\.app$/i.test(origin);
-
-if (allowed.includes(origin) || isVercelPreview) {
-  callback(null, true);
-} else {
-  console.warn(
-    `⚠️ CORS blocked origin: "${origin}" | Allowed: ${allowed.join(", ")}`
-  );
-  callback(new Error(`CORS: origin "${origin}" not allowed`));
-}
+      // Non-browser clients (curl, server-to-server) send no Origin.
+      if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
+      console.warn(`⚠️ CORS blocked origin: "${origin}"`);
+      return callback(new Error(`CORS: origin "${origin}" not allowed`));
     },
     credentials: true,
   })
 );
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: "1mb" }));
+app.use(express.urlencoded({ extended: true, limit: "1mb" }));
 app.use(cookieParser());
+app.use(sanitizeRequest);
+
+// Baseline per-IP limit for the whole API (login/refresh/join have their
+// own much stricter limiters). Generous enough for normal use, including
+// admin dashboards that load many collections at once.
+app.use(
+  "/api",
+  rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: Number(process.env.API_RATE_LIMIT || 3000),
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { success: false, message: "Too many requests. Please slow down and try again shortly." },
+  })
+);
 
 // ── Health check ─────────────────────────────────────────────
 app.get("/api/health", (req, res) => {
@@ -102,9 +125,15 @@ app.use("/api/student/tasks", studentTaskRoutes);
 app.use("/api/student/planner", studentPlannerRoutes);
 app.use("/api/student/analytics", studentAnalyticsRoutes);
 app.use("/api/student/leaderboard", studentLeaderboardRoutes);
+app.use("/api/student/results", studentResultsRoutes);
+app.use("/api/student/peer-insights", studentPeerRoutes);
+app.use("/api/student/progress", studentProgressRoutes);
+app.use("/api/student/preferences", studentPreferencesRoutes);
+app.use("/api/student/goals", require("./routes/student_goalsRoutes"));
 app.use("/api/faculty", require("./routes/facultyRoutes"));
 app.use("/api/messages", require("./routes/messageRoutes"));
 app.use("/api/notifications", require("./routes/notificationRoutes"));
+app.use("/api/institution", require("./routes/institutionRoutes"));
 
 // ── Error handlers (must be last) ───────────────────────────
 app.use(notFound);
@@ -120,10 +149,11 @@ const start = async () => {
   app.listen(PORT, () => {
     console.log(`🚀  Towsoth Edu backend running on http://localhost:${PORT}`);
     console.log(`🌐  NODE_ENV: ${process.env.NODE_ENV}`);
-    console.log(`✅  CORS allowed origins: ${process.env.CLIENT_ORIGIN || "http://localhost:3000"}`);
+    console.log(`✅  CORS allowed origins: ${allowedOrigins.join(", ")}`);
   });
 };
 
-start();
+// Only boot when run directly (node server.js), so tests can import the app.
+if (require.main === module) start();
 
 module.exports = app;

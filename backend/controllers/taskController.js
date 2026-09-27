@@ -1,6 +1,10 @@
 const Task = require("../models/Task");
 const DailyPoints = require("../models/DailyPoints");
-const { sendSuccess, sendError } = require("../utils/apiResponse");
+const { sendSuccess, sendError, sendServerError } = require("../utils/apiResponse");
+const { pick } = require("../utils/pick");
+
+const TASK_POINTS = { study: 5, practice: 8, revision: 6, assignment: 10, test: 15, deadline: 8, personal: 3 };
+const ON_TIME_BONUS = 2;
 
 // GET /api/tasks?date=YYYY-MM-DD
 const getTasks = async (req, res) => {
@@ -12,7 +16,7 @@ const getTasks = async (req, res) => {
     const tasks = await Task.find(filter).sort({ dueDate: 1, priority: -1 });
     return sendSuccess(res, 200, "Tasks fetched", { tasks });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -23,17 +27,27 @@ const getTodayTasks = async (req, res) => {
     const tasks = await Task.find({ studentId: req.user._id, dueDate: today }).sort({ priority: -1 });
     return sendSuccess(res, 200, "Today's tasks", { tasks });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
+};
+
+// Fields a student may set on their own task. studentId, pointsEarned and
+// completedAt are server-controlled; completing a task (and earning its
+// points) only happens through PATCH /:id/complete.
+const TASK_FIELDS = ["title", "subject", "dueDate", "dueTime", "priority", "type", "estimatedTime", "notes", "status"];
+const taskUpdates = (body) => {
+  const updates = pick(body, TASK_FIELDS);
+  if (updates.status === "completed") delete updates.status;
+  return updates;
 };
 
 // POST /api/tasks
 const createTask = async (req, res) => {
   try {
-    const task = await Task.create({ ...req.body, studentId: req.user._id });
+    const task = await Task.create({ ...taskUpdates(req.body), studentId: req.user._id });
     return sendSuccess(res, 201, "Task created", { task });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -42,13 +56,13 @@ const updateTask = async (req, res) => {
   try {
     const task = await Task.findOneAndUpdate(
       { _id: req.params.id, studentId: req.user._id },
-      req.body,
-      { new: true }
+      { $set: taskUpdates(req.body) },
+      { new: true, runValidators: true }
     );
     if (!task) return sendError(res, 404, "Task not found.");
     return sendSuccess(res, 200, "Task updated", { task });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -62,7 +76,7 @@ const deleteTask = async (req, res) => {
     if (!task) return sendError(res, 404, "Task not found.");
     return sendSuccess(res, 200, "Task deleted");
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -74,11 +88,11 @@ const completeTask = async (req, res) => {
     if (!task) return sendError(res, 404, "Task not found.");
     if (task.status === "completed") return sendError(res, 400, "Task already completed.");
 
-    // Simple points calculation (mirrors frontend pointsSystem.ts logic)
-    const pointsMap = { study: 5, assignment: 10, test: 15, deadline: 8, personal: 3 };
-    const basePoints = pointsMap[task.type] || 5;
+    // The single source of truth for task points (the planner UI shows
+    // these same values: frontend TASK_POINTS in TaskPanel.tsx).
+    const basePoints = TASK_POINTS[task.type] || TASK_POINTS.study;
     const onTime = task.dueDate >= new Date().toISOString().split("T")[0];
-    const bonus = onTime ? 2 : 0;
+    const bonus = onTime ? ON_TIME_BONUS : 0;
     const totalPoints = basePoints + bonus;
 
     task.status = "completed";
@@ -101,7 +115,7 @@ const completeTask = async (req, res) => {
 
     return sendSuccess(res, 200, "Task completed!", { task, pointsEarned: totalPoints });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 

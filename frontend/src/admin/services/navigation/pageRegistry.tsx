@@ -21,13 +21,16 @@ import { SubjectsManagement } from '../../pages';
 import { SystemControl } from '../../pages';
 import { TimetableManagement } from '../../pages';
 import { TowsothGlobal } from '../../pages';
-import type { NavigateToPage, PageKey } from '../../types/navigation';
+import { PAGE_KEYS, type NavigateToPage, type PageKey } from '../../types/navigation';
+
+const isPageKey = (value: string): value is PageKey => (PAGE_KEYS as readonly string[]).includes(value);
 import type { ReactNode } from 'react';
 
 type PageRenderer = (navigate: NavigateToPage) => ReactNode;
 
 const pageRegistry: Record<PageKey, PageRenderer> = {
-  dashboard: (navigate) => <SmartDashboard onNavigate={navigate} />,
+  // Dashboard links resolve to page keys; anything unknown is ignored.
+  dashboard: (navigate) => <SmartDashboard onNavigate={(page) => { if (isPageKey(page)) navigate(page); }} />,
   'academic-overview': (navigate) => <AcademicStructure onNavigate={navigate} />,
   streams: () => <StreamsManagement />,
   batches: () => <BatchesManagement />,

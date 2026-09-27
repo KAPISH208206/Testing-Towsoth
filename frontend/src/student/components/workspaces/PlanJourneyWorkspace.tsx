@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { PlanJourneySidebar } from './sidebars/PlanJourneySidebar';
 import { FutureIntelligencePage } from '../pages/FutureIntelligencePage';
 import { ProgressAnalytics, ProgressTracking } from '@/features/analytics/components';
+import { GoalsOverview } from '@/features/analytics/components/GoalsOverview';
 import { EnhancedDailyTaskSection } from '@/features/planner/components';
 import { Brain, ArrowLeft } from 'lucide-react';
 import { usePreferences } from '@/contexts/PreferencesContext';
@@ -61,9 +62,9 @@ export function PlanJourneyWorkspace({ onNavigate, focusModeActive = false, onEx
 
   // Handle navigation from tasks to other workspaces
   const handleTaskNavigation = (page: RoutePath, _tab?: string) => {
-    onNavigate(page);
-    // If we need to set a specific tab in the target workspace, we'd need to pass that through
-    // For now, the workspaces will default to their main view
+    // A test task opens the upcoming tests, not the grades page.
+    if (page === 'tests-guidelines') navigate('/student/tests-guidelines/upcoming');
+    else onNavigate(page);
   };
 
   return (
@@ -159,133 +160,7 @@ export function PlanJourneyWorkspace({ onNavigate, focusModeActive = false, onEx
           )}
 
           {currentSection === 'goals' && (
-            <div>
-              <div className="mb-6">
-                <h1 className="text-2xl font-bold text-slate-900 mb-2">Goals & Targets</h1>
-                <p className="text-sm text-slate-600">
-                  Set realistic goals and track your progress toward them
-                </p>
-              </div>
-
-              <div className={isCompactViewport ? 'grid grid-cols-1 gap-4' : 'grid grid-cols-2 gap-6'}>
-                {/* Rank Goal */}
-                {shouldShowRank() && (
-                  <div className="bg-blue-50 border-2 border-blue-200 p-6">
-                    <div className="text-xs font-bold text-blue-900 mb-2 uppercase tracking-wider">
-                      Rank Target
-                    </div>
-                    <div className="flex items-baseline gap-2 mb-4">
-                      <div className="text-4xl font-bold text-slate-900">AIR 150</div>
-                      <div className="text-sm text-slate-600">by JEE Main</div>
-                    </div>
-                    <div className="space-y-2 mb-4">
-                      <div className="flex justify-between text-xs">
-                        <span className="text-slate-600">Current Rank</span>
-                        <span className="font-bold text-slate-900">#847</span>
-                      </div>
-                      <div className="flex justify-between text-xs">
-                        <span className="text-slate-600">Gap to Target</span>
-                        <span className="font-bold text-red-600">-697 ranks</span>
-                      </div>
-                      <div className="flex justify-between text-xs">
-                        <span className="text-slate-600">Time Remaining</span>
-                        <span className="font-bold text-slate-900">4 months</span>
-                      </div>
-                    </div>
-                    <div className="pt-4 border-t border-blue-200">
-                      <div className="text-xs text-blue-900 mb-2 font-bold">AI Prediction</div>
-                      <p className="text-xs text-blue-800">
-                        At current pace: <strong>AIR 245</strong>. Add 45 mins/day to reach target.
-                      </p>
-                    </div>
-                  </div>
-                )}
-
-                {/* Syllabus Goal */}
-                <div className="bg-emerald-50 border-2 border-emerald-200 p-6">
-                  <div className="text-xs font-bold text-emerald-900 mb-2 uppercase tracking-wider">
-                    Syllabus Target
-                  </div>
-                  <div className="flex items-baseline gap-2 mb-4">
-                    <div className="text-4xl font-bold text-slate-900">100%</div>
-                    <div className="text-sm text-slate-600">completion</div>
-                  </div>
-                  <div className="space-y-2 mb-4">
-                    <div className="flex justify-between text-xs">
-                      <span className="text-slate-600">Completed</span>
-                      <span className="font-bold text-emerald-600">67%</span>
-                    </div>
-                    <div className="flex justify-between text-xs">
-                      <span className="text-slate-600">In Progress</span>
-                      <span className="font-bold text-blue-600">12%</span>
-                    </div>
-                    <div className="flex justify-between text-xs">
-                      <span className="text-slate-600">Pending</span>
-                      <span className="font-bold text-orange-600">21%</span>
-                    </div>
-                  </div>
-                  <div className="w-full bg-slate-200 h-2.5">
-                    <div className="bg-emerald-600 h-2.5" style={{ width: '67%' }} />
-                  </div>
-                </div>
-
-                {/* Study Time Goal */}
-                <div className="bg-purple-50 border-2 border-purple-200 p-6">
-                  <div className="text-xs font-bold text-purple-900 mb-2 uppercase tracking-wider">
-                    Study Time Target
-                  </div>
-                  <div className="flex items-baseline gap-2 mb-4">
-                    <div className="text-4xl font-bold text-slate-900">6h</div>
-                    <div className="text-sm text-slate-600">per day</div>
-                  </div>
-                  <div className="space-y-2 mb-4">
-                    <div className="flex justify-between text-xs">
-                      <span className="text-slate-600">Today</span>
-                      <span className="font-bold text-slate-900">4h 23m</span>
-                    </div>
-                    <div className="flex justify-between text-xs">
-                      <span className="text-slate-600">This Week Avg</span>
-                      <span className="font-bold text-emerald-600">5h 45m</span>
-                    </div>
-                    <div className="flex justify-between text-xs">
-                      <span className="text-slate-600">Focus Streak</span>
-                      <span className="font-bold text-orange-600">7 days</span>
-                    </div>
-                  </div>
-                  <div className="pt-4 border-t border-purple-200">
-                    <div className="text-xs font-bold text-purple-800">✓ On track this week</div>
-                  </div>
-                </div>
-
-                {/* Weak Topics Goal */}
-                <div className="bg-orange-50 border-2 border-orange-200 p-6">
-                  <div className="text-xs font-bold text-orange-900 mb-2 uppercase tracking-wider">
-                    Weak Topics Target
-                  </div>
-                  <div className="flex items-baseline gap-2 mb-4">
-                    <div className="text-4xl font-bold text-slate-900">0</div>
-                    <div className="text-sm text-slate-600">weak areas</div>
-                  </div>
-                  <div className="space-y-2 mb-4">
-                    <div className="flex justify-between text-xs">
-                      <span className="text-slate-600">Current</span>
-                      <span className="font-bold text-red-600">3 weak</span>
-                    </div>
-                    <div className="flex justify-between text-xs">
-                      <span className="text-slate-600">Improving</span>
-                      <span className="font-bold text-blue-600">2 topics</span>
-                    </div>
-                    <div className="flex justify-between text-xs">
-                      <span className="text-slate-600">Fixed This Month</span>
-                      <span className="font-bold text-emerald-600">5 topics</span>
-                    </div>
-                  </div>
-                  <button className="w-full px-4 py-2.5 bg-orange-600 text-white text-xs font-bold hover:bg-orange-700">
-                    View Fix Plans
-                  </button>
-                </div>
-              </div>
-            </div>
+            <GoalsOverview showRank={shouldShowRank()} onViewFixPlans={() => navigate('/student/tests-guidelines/fix-plans')} />
           )}
 
           {currentSection === 'career' && (

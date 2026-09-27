@@ -1,187 +1,37 @@
 import { useState, useEffect, useMemo } from 'react';
-import { ArrowLeft, ChevronRight, TrendingUp, Clock, Target, Zap, AlertTriangle, Lightbulb, CheckCircle, Circle, AlertCircle, Calculator, GitCompare, Layers, Brain } from 'lucide-react';
+import { ArrowLeft, ChevronRight, TrendingUp, Clock, Target, Zap, AlertTriangle, Lightbulb, CheckCircle, Circle, AlertCircle, Calculator, GitCompare, Layers, Brain, X } from 'lucide-react';
 import { CareerAssessmentSystem } from '../career/CareerAssessmentSystem';
-import { getCareerFit, getCareerInsight, type CareerFit } from '../../services/careerService';
+import { getCareerFit, getCareerInsight, SKILL_LABELS, type CareerFit, type CareerSkillMatch, type FitEvidence } from '../../services/careerService';
 import { getMyStudentSummary } from '../../services/subjectService';
 import { getRealSubjects } from '../../services/subjectService';
+import { CAREER_CATALOGS, type CareerReference } from '../../data/careerCatalogs';
+import { useInstitutionProfile } from '../../../services/institutionProfile';
 
 type Level = 1 | 2 | 3 | 4;
 type DepthMode = 1 | 2 | 3 | 4;
-type UserStage = 'school' | 'college' | 'jee' | 'neet';
-type CareerSortBy = 'match' | 'difficulty' | 'timeline';
+type CareerSortBy = 'match' | 'difficulty' | 'competition';
 
-const CAREER_SORT_OPTIONS: CareerSortBy[] = ['match', 'difficulty', 'timeline'];
+const CAREER_SORT_OPTIONS: CareerSortBy[] = ['match', 'difficulty', 'competition'];
 
 const isCareerSortBy = (value: string): value is CareerSortBy => {
   return CAREER_SORT_OPTIONS.includes(value as CareerSortBy);
 };
 
-interface CareerPath {
-  id: string;
-  title: string;
-  positioningStatement: string;
-  difficulty: number;
-  timeline: string;
-  competitionIntensity: number;
-  aiMatchConfidence: number;
-  requiredSkills: string[];
-  topSkills: string[];
-  examRequired: string[];
-  timeInvestment: string;
-  dailyEffort: string;
-  alternativeRoutes: string[];
-  skillMatch: {
-    mathReasoning: number;
-    consistency: number;
-    memoryRetention: number;
-    focusStamina: number;
-    analyticalDepth: number;
-    applicationSpeed: number;
-  };
-  workLifeBalance: number;
-  incomePotential: number;
-  globalMobility: number;
-  studyLoad: number;
-  aiInsight: string;
-  journeyPhases: string[];
-  careerOutcomes: string[];
-  studyStages: string[];
-  subjectAlignment: { subject: string; importance: number }[];
-  weakSkills: string[];
-  dailyTimeBreakdown: { phase: string; hours: number }[];
-}
+/** Signals under this are flagged as areas to work on. */
+const WEAK_SIGNAL_BELOW = 70;
 
-const careerPaths: CareerPath[] = [
-  {
-    id: 'engineering',
-    title: 'Engineering',
-    positioningStatement: 'Analytical problem-solving focused career path',
-    difficulty: 7,
-    timeline: '4-6 years',
-    competitionIntensity: 8,
-    aiMatchConfidence: 82,
-    requiredSkills: ['Mathematics', 'Physics', 'Problem Solving', 'Logical Thinking'],
-    topSkills: ['Mathematics', 'Physics', 'Problem Solving'],
-    examRequired: ['JEE Main', 'JEE Advanced', 'BITSAT', 'State CETs'],
-    timeInvestment: '4 years undergrad + optional 2 years postgrad',
-    dailyEffort: '6-8 hours',
-    alternativeRoutes: ['Diploma → Degree', 'Lateral Entry', 'Private Colleges'],
-    skillMatch: {
-      mathReasoning: 85,
-      consistency: 72,
-      memoryRetention: 68,
-      focusStamina: 78,
-      analyticalDepth: 82,
-      applicationSpeed: 75,
-    },
-    workLifeBalance: 6,
-    incomePotential: 8,
-    globalMobility: 9,
-    studyLoad: 8,
-    aiInsight: 'High compatibility with your current physics & math performance',
-    journeyPhases: ['Foundation Building', 'Entrance Preparation', 'Undergrad Studies', 'Specialization', 'Career Launch'],
-    careerOutcomes: ['Software Engineer', 'Product Manager', 'Technical Architect', 'Research Scientist', 'Entrepreneur'],
-    studyStages: ['Class 11-12 Basics', 'JEE Preparation (1-2 years)', 'B.Tech (4 years)', 'Optional Masters (2 years)'],
-    subjectAlignment: [
-      { subject: 'Mathematics', importance: 95 },
-      { subject: 'Physics', importance: 90 },
-      { subject: 'Chemistry', importance: 65 },
-    ],
-    weakSkills: ['Speed-Accuracy Balance', 'Consistency in Practice'],
-    dailyTimeBreakdown: [
-      { phase: 'Concept Study', hours: 3 },
-      { phase: 'Problem Solving', hours: 2.5 },
-      { phase: 'Mock Tests', hours: 1.5 },
-      { phase: 'Revision', hours: 1 },
-    ],
-  },
-  {
-    id: 'medicine',
-    title: 'Medicine',
-    positioningStatement: 'Healthcare and human biology specialization',
-    difficulty: 9,
-    timeline: '5.5+ years',
-    competitionIntensity: 10,
-    aiMatchConfidence: 64,
-    requiredSkills: ['Biology', 'Chemistry', 'Memory Retention', 'Stamina', 'Empathy'],
-    topSkills: ['Biology', 'Chemistry', 'Memory'],
-    examRequired: ['NEET UG', 'AIIMS', 'JIPMER'],
-    timeInvestment: '5.5 years MBBS + 3 years specialization',
-    dailyEffort: '8-10 hours',
-    alternativeRoutes: ['Paramedical Sciences', 'Pharmacy', 'Allied Health'],
-    skillMatch: {
-      mathReasoning: 45,
-      consistency: 88,
-      memoryRetention: 92,
-      focusStamina: 85,
-      analyticalDepth: 70,
-      applicationSpeed: 65,
-    },
-    workLifeBalance: 4,
-    incomePotential: 9,
-    globalMobility: 7,
-    studyLoad: 10,
-    aiInsight: 'Strong consistency matches medicine requirements well',
-    journeyPhases: ['Pre-Medical Foundation', 'NEET Preparation', 'MBBS', 'Internship', 'Specialization'],
-    careerOutcomes: ['General Physician', 'Specialist Doctor', 'Surgeon', 'Medical Researcher', 'Hospital Administrator'],
-    studyStages: ['Class 11-12 PCB', 'NEET Preparation (1-2 years)', 'MBBS (5.5 years)', 'MD/MS (3 years)'],
-    subjectAlignment: [
-      { subject: 'Biology', importance: 95 },
-      { subject: 'Chemistry', importance: 85 },
-      { subject: 'Physics', importance: 50 },
-    ],
-    weakSkills: ['Speed in MCQ Tests', 'Application Speed'],
-    dailyTimeBreakdown: [
-      { phase: 'Concept Memorization', hours: 4 },
-      { phase: 'Practice Questions', hours: 3 },
-      { phase: 'Mock Tests', hours: 2 },
-      { phase: 'Revision', hours: 1.5 },
-    ],
-  },
-  {
-    id: 'aitech',
-    title: 'AI & Technology',
-    positioningStatement: 'Cutting-edge tech and software development',
-    difficulty: 8,
-    timeline: '4-6 years',
-    competitionIntensity: 9,
-    aiMatchConfidence: 88,
-    requiredSkills: ['Mathematics', 'Programming', 'Problem Solving', 'Self-Learning'],
-    topSkills: ['Mathematics', 'Programming', 'Logic'],
-    examRequired: ['JEE/GATE for CS', 'Coding Assessments', 'Portfolio'],
-    timeInvestment: '4 years degree + continuous upskilling',
-    dailyEffort: '6-8 hours',
-    alternativeRoutes: ['Bootcamps', 'Self-taught Portfolio', 'Certifications'],
-    skillMatch: {
-      mathReasoning: 88,
-      consistency: 70,
-      memoryRetention: 65,
-      focusStamina: 80,
-      analyticalDepth: 90,
-      applicationSpeed: 85,
-    },
-    workLifeBalance: 7,
-    incomePotential: 9,
-    globalMobility: 10,
-    studyLoad: 7,
-    aiInsight: 'Highest match - excellent analytical and mathematical foundation',
-    journeyPhases: ['Programming Basics', 'CS Fundamentals', 'Specialization', 'Project Building', 'Industry Entry'],
-    careerOutcomes: ['Software Engineer', 'ML Engineer', 'Data Scientist', 'AI Researcher', 'Tech Lead'],
-    studyStages: ['CS Degree/Bootcamp', 'Self-Learning (Ongoing)', 'Portfolio Building', 'Specialization (AI/ML)'],
-    subjectAlignment: [
-      { subject: 'Mathematics', importance: 90 },
-      { subject: 'Programming', importance: 95 },
-      { subject: 'Logic & Algorithms', importance: 85 },
-    ],
-    weakSkills: ['Consistency in Practice'],
-    dailyTimeBreakdown: [
-      { phase: 'Theory Study', hours: 2 },
-      { phase: 'Coding Practice', hours: 3.5 },
-      { phase: 'Project Work', hours: 2 },
-      { phase: 'System Design', hours: 1 },
-    ],
-  },
-];
+// A catalogue path (general reference content) merged with the student's
+// own fit from the server. Without a fit there are no personal numbers.
+type CareerPath = CareerReference & {
+  hasFit: boolean;
+  /** 0 when there's no fit (only shown when hasFit). */
+  aiMatchConfidence: number;
+  /** The student's signals that have data (null ones left out). */
+  skillMatch: Partial<Record<keyof CareerSkillMatch, number>>;
+  weakSkills: string[];
+  aiInsight: string;
+  basedOn: FitEvidence[];
+};
 
 // LocalStorage key for depth preferences
 const DEPTH_PREFERENCE_KEY = 'futureIntelligence_depthPreferences';
@@ -190,105 +40,107 @@ export function FutureIntelligencePage() {
   const [currentLevel, setCurrentLevel] = useState<Level>(1);
   const [selectedPath, setSelectedPath] = useState<CareerPath | null>(null);
   const [depthMode, setDepthMode] = useState<DepthMode>(1);
-  const [_userStage] = useState<UserStage>('jee');
   const [dailyHours, setDailyHours] = useState(6);
   const [showAssessment, setShowAssessment] = useState(false);
-  
+
   const [compareMode, setCompareMode] = useState(false);
   const [selectedForComparison, setSelectedForComparison] = useState<string[]>([]);
   const [filterDifficulty, setFilterDifficulty] = useState<number | null>(null);
-  const [filterMatch] = useState<number | null>(null);
-  const [filterTimeline] = useState<string>('all');
   const [sortBy, setSortBy] = useState<CareerSortBy>('match');
-  
+  const [showComparison, setShowComparison] = useState(false);
+  const { template } = useInstitutionProfile().profile;
+  const catalog = CAREER_CATALOGS[template.careerCatalog] ?? CAREER_CATALOGS.skills;
+
   // Animation state
   const [isTransitioning, setIsTransitioning] = useState(false);
 
   const [realUserData, setRealUserData] = useState<{
-    currentReadiness: number;
-    currentPace: number;
-    strengths: string[];
-    weaknesses: string[];
-    studyStreak: number;
+    /** Average practice mastery; null until any subject has been practised. */
+    currentReadiness: number | null;
+    currentPace: number | null;
   } | null>(null);
+  const [fitsError, setFitsError] = useState<string | null>(null);
   const [careerFits, setCareerFits] = useState<Record<string, CareerFit>>({});
   const [careerInsights, setCareerInsights] = useState<Record<string, string>>({});
   const [insightsLoading, setInsightsLoading] = useState(true);
+  const [insightStatus, setInsightStatus] = useState<Record<string, 'loading' | string>>({});
+
+  // AI insight for one path, only when the student asks (each is a paid,
+  // rate-limited request).
+  const requestInsight = async (pathId: string) => {
+    setInsightStatus((prev) => ({ ...prev, [pathId]: 'loading' }));
+    try {
+      const insight = await getCareerInsight(pathId);
+      setCareerInsights((prev) => ({ ...prev, [pathId]: insight }));
+      setInsightStatus((prev) => { const next = { ...prev }; delete next[pathId]; return next; });
+    } catch (err) {
+      setInsightStatus((prev) => ({ ...prev, [pathId]: err instanceof Error ? err.message : 'AI insight is not available right now.' }));
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      try {
-        const [summary, subjects, fitResult] = await Promise.all([
-          getMyStudentSummary(),
-          getRealSubjects(),
-          getCareerFit(),
-        ]);
-        if (cancelled) return;
+      const [summary, subjects, fitResult] = await Promise.allSettled([
+        getMyStudentSummary(),
+        getRealSubjects(),
+        getCareerFit(),
+      ]);
+      if (cancelled) return;
 
-        const sorted = [...subjects].sort((a, b) => b.mastery - a.mastery);
-        setRealUserData({
-          currentReadiness: subjects.length ? Math.round(subjects.reduce((s, x) => s + x.mastery, 0) / subjects.length) : 0,
-          currentPace: summary.recentAccuracy,
-          strengths: sorted.slice(0, 3).map((s) => s.name),
-          weaknesses: subjects.flatMap((s) => s.weakClusters).slice(0, 3),
-          studyStreak: summary.studyStreak,
-        });
+      const practised = subjects.status === 'fulfilled' ? subjects.value.filter((x) => x.mastery > 0) : [];
+      setRealUserData({
+        currentReadiness: practised.length ? Math.round(practised.reduce((sum, x) => sum + x.mastery, 0) / practised.length) : null,
+        currentPace: summary.status === 'fulfilled' && typeof summary.value.recentAccuracy === 'number' ? summary.value.recentAccuracy : null,
+      });
 
-        if (fitResult.hasData) {
-          const fitMap: Record<string, CareerFit> = {};
-          fitResult.fits.forEach((f) => { fitMap[f.careerId] = f; });
-          setCareerFits(fitMap);
-
-          // Real AI insight per career path, generated on-demand from the
-          // student's actual performance — not eagerly cached content.
-          const insightResults = await Promise.all(
-            careerPaths.map((p) => getCareerInsight(p.id, p.title).catch(() => null))
-          );
-          if (!cancelled) {
-            const insightMap: Record<string, string> = {};
-            careerPaths.forEach((p, i) => {
-              if (insightResults[i]) insightMap[p.id] = insightResults[i]!;
-            });
-            setCareerInsights(insightMap);
-          }
-        }
-      } catch {
-        // Real data unavailable (network/auth issue) — the merged view
-        // below simply falls back to the static reference content rather
-        // than blocking the page.
-      } finally {
-        if (!cancelled) setInsightsLoading(false);
+      if (fitResult.status === 'fulfilled') {
+        const fitMap: Record<string, CareerFit> = {};
+        fitResult.value.fits.forEach((fit) => { fitMap[fit.careerId] = fit; });
+        setCareerFits(fitMap);
+        setFitsError(null);
+      } else {
+        setFitsError("Couldn't load how these paths fit your results. The paths below are general guidance only.");
       }
+      setInsightsLoading(false);
     })();
     return () => { cancelled = true; };
   }, []);
 
-  // Merges real computed match/skill/insight data into the static
-  // reference career-path content (journey phases, exam requirements,
-  // timelines — genuine facts about each path, not personalized claims,
-  // so they stay as authored reference content).
-  const mergedCareerPaths = useMemo(
+  // The institution's catalogue merged with the student's real fit from the
+  // server. Reference content (routes, stages, outcomes) is about the path;
+  // every personal number comes from the fit and is absent without one.
+  const mergedCareerPaths = useMemo<CareerPath[]>(
     () =>
-      careerPaths.map((path) => {
+      catalog.map((path) => {
         const fit = careerFits[path.id];
+        const skillMatch: CareerPath['skillMatch'] = {};
+        if (fit) {
+          for (const [key, value] of Object.entries(fit.skillMatch) as [keyof CareerSkillMatch, number | null][]) {
+            if (typeof value === 'number') skillMatch[key] = value;
+          }
+        }
+        const weakSkills = (Object.entries(skillMatch) as [keyof CareerSkillMatch, number][])
+          .filter(([, v]) => v < WEAK_SIGNAL_BELOW)
+          .sort((a, b) => a[1] - b[1])
+          .map(([k]) => SKILL_LABELS[k]);
+        const basedOn = fit?.basedOn ?? [];
         return {
           ...path,
-          aiMatchConfidence: fit?.matchPercentage ?? path.aiMatchConfidence,
-          skillMatch: fit?.skillMatch ?? path.skillMatch,
-          aiInsight: careerInsights[path.id] ?? path.aiInsight,
+          hasFit: !!fit,
+          aiMatchConfidence: fit?.matchPercentage ?? 0,
+          skillMatch,
+          weakSkills,
+          basedOn,
+          aiInsight: careerInsights[path.id] ?? (fit
+            ? `Your match is ${fit.matchPercentage}%, from your results in ${basedOn.slice(0, 3).map((b) => b.subject).join(', ')}.`
+            : `No results yet in the subjects this path relies on (${path.subjectAlignment.map((a) => a.subject).slice(0, 2).join(', ')}).`),
         };
       }),
-    [careerFits, careerInsights]
+    [catalog, careerFits, careerInsights]
   );
 
-  const userData = realUserData ?? {
-    currentReadiness: 0,
-    currentPace: 0,
-    strengths: ['Loading…'],
-    weaknesses: ['Loading…'],
-    studyStreak: 0,
-  };
+  const userData = realUserData ?? { currentReadiness: null, currentPace: null };
 
   // Load saved depth preference for this path
   useEffect(() => {
@@ -310,11 +162,11 @@ export function FutureIntelligencePage() {
   // Save depth preference when changed
   const handleDepthModeChange = (newMode: DepthMode) => {
     setIsTransitioning(true);
-    
+
     setTimeout(() => {
       setDepthMode(newMode);
       setIsTransitioning(false);
-      
+
       // Save preference
       if (selectedPath) {
         const saved = localStorage.getItem(DEPTH_PREFERENCE_KEY);
@@ -328,7 +180,7 @@ export function FutureIntelligencePage() {
   const handlePathSelect = (path: CareerPath, targetDepth: DepthMode = 1) => {
     setSelectedPath(path);
     setCurrentLevel(2);
-    
+
     // Check if there's a saved preference
     const saved = localStorage.getItem(DEPTH_PREFERENCE_KEY);
     if (saved) {
@@ -354,13 +206,6 @@ export function FutureIntelligencePage() {
   // Illustrative planning heuristic, not a validated formula — compares
   // against a generic reference baseline rather than a fabricated
   // "your current daily hours" data point we have no real way to track.
-  const BASELINE_DAILY_HOURS = 4;
-
-  const calculateSuccessProbability = (hours: number) => {
-    const baseProb = userData.currentReadiness;
-    const hoursMultiplier = (hours - BASELINE_DAILY_HOURS) * 2;
-    return Math.min(95, Math.max(40, baseProb + hoursMultiplier));
-  };
 
   const toggleCompareSelection = (pathId: string) => {
     if (selectedForComparison.includes(pathId)) {
@@ -371,22 +216,15 @@ export function FutureIntelligencePage() {
   };
 
   const filteredAndSortedPaths = mergedCareerPaths
-    .filter(path => {
-      if (filterDifficulty && path.difficulty > filterDifficulty) return false;
-      if (filterMatch && path.aiMatchConfidence < filterMatch) return false;
-      if (filterTimeline !== 'all') {
-        if (filterTimeline === 'short' && !path.timeline.includes('3') && !path.timeline.includes('4')) return false;
-        if (filterTimeline === 'medium' && !path.timeline.includes('5') && !path.timeline.includes('6')) return false;
-        if (filterTimeline === 'long' && !path.timeline.includes('8') && !path.timeline.includes('10') && !path.timeline.includes('12')) return false;
-      }
-      return true;
-    })
+    .filter((path) => !filterDifficulty || path.difficulty <= filterDifficulty)
     .sort((a, b) => {
-      if (sortBy === 'match') return b.aiMatchConfidence - a.aiMatchConfidence;
+      // Paths with a real fit first (by match); the rest keep catalogue order.
+      if (sortBy === 'match') return (b.hasFit ? b.aiMatchConfidence : -1) - (a.hasFit ? a.aiMatchConfidence : -1);
       if (sortBy === 'difficulty') return a.difficulty - b.difficulty;
-      if (sortBy === 'timeline') return a.timeline.localeCompare(b.timeline);
+      if (sortBy === 'competition') return a.competitionIntensity - b.competitionIntensity;
       return 0;
     });
+  const comparedPaths = mergedCareerPaths.filter((p) => selectedForComparison.includes(p.id));
 
   const getDifficultyLabel = (difficulty: number) => {
     if (difficulty <= 3) return { label: 'Easy', color: '#059669' };
@@ -422,11 +260,15 @@ export function FutureIntelligencePage() {
       case 1:
         return `${path.title} path focuses on ${path.topSkills[0].toLowerCase()} and ${path.topSkills[1].toLowerCase()}. This journey spans ${path.timeline} with clear milestones.`;
       case 2:
-        return `You meet ${Math.round(Object.values(path.skillMatch).reduce((a, b) => a + b, 0) / Object.keys(path.skillMatch).length)}% of current requirements. Strong foundation detected, but ${path.weakSkills[0].toLowerCase()} needs improvement.`;
+        if (!path.hasFit) return 'Take a few tests to measure how your skills compare with what this path needs.';
+        return `Your results in the subjects this path relies on average ${path.aiMatchConfidence}%.${path.weakSkills.length ? ` Focus area: ${path.weakSkills[0].toLowerCase()}.` : ''}`;
       case 3:
-        return `Increase daily study by 40 minutes to optimize trajectory. Reference pace: ${BASELINE_DAILY_HOURS}h/day. Recommended: ${(BASELINE_DAILY_HOURS + 0.7).toFixed(1)}h/day for 8-12% success boost.`;
+        return `Typical effort for this path: ${path.dailyEffort}. A steady daily routine you can keep matters more than occasional long days.`;
       case 4:
-        return `Skill gap analysis complete. ${path.weakSkills.length} bottlenecks identified. Priority: ${path.weakSkills[0]}. Simulation shows 6h/day study yields ${calculateSuccessProbability(6)}% success probability.`;
+        if (!path.hasFit) return 'Skill gaps appear here once you have test results.';
+        return path.weakSkills.length
+          ? `${path.weakSkills.length} signal${path.weakSkills.length === 1 ? '' : 's'} below ${WEAK_SIGNAL_BELOW}%. Start with ${path.weakSkills[0].toLowerCase()}.`
+          : `Nothing is below ${WEAK_SIGNAL_BELOW}% for this path right now — keep your current routine.`;
       default:
         return path.aiInsight;
     }
@@ -441,7 +283,16 @@ export function FutureIntelligencePage() {
 
   // Show assessment if requested
   if (showAssessment) {
-    return <CareerAssessmentSystem onClose={() => setShowAssessment(false)} />;
+    return (
+      <CareerAssessmentSystem
+        onClose={() => setShowAssessment(false)}
+        onOpenPath={(pathId) => {
+          const path = mergedCareerPaths.find((p) => p.id === pathId);
+          setShowAssessment(false);
+          if (path) handlePathSelect(path, 1);
+        }}
+      />
+    );
   }
 
   return (
@@ -451,7 +302,7 @@ export function FutureIntelligencePage() {
         {currentLevel === 1 && (
           <div>
             {/* Top Bar */}
-            <div 
+            <div
               className="px-4 md:px-6 py-4 mb-4 md:mb-6"
               style={{
                 background: 'var(--bg-card)',
@@ -461,10 +312,10 @@ export function FutureIntelligencePage() {
               <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 mb-4">
                 <div>
                   <h1 className="text-xl md:text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>
-                    Career Plan
+                    {template.labels.careerPlanner}
                   </h1>
                   <p className="text-xs mt-1" style={{ color: 'var(--text-secondary)' }}>
-                    Discover your ideal career path with AI-powered assessment
+                    Paths that suit your {template.terms.student.toLowerCase()} stage. Match scores come only from your own results.
                   </p>
                 </div>
 
@@ -495,6 +346,7 @@ export function FutureIntelligencePage() {
                     onClick={() => {
                       setCompareMode(!compareMode);
                       setSelectedForComparison([]);
+                      setShowComparison(false);
                     }}
                     className="px-4 py-2 text-xs font-bold uppercase tracking-wide transition-all duration-200 flex items-center justify-center gap-2"
                     style={{
@@ -529,7 +381,7 @@ export function FutureIntelligencePage() {
                   >
                     <option value="match">Best Match</option>
                     <option value="difficulty">Difficulty</option>
-                    <option value="timeline">Timeline</option>
+                    <option value="competition">Competition</option>
                   </select>
                 </div>
 
@@ -558,7 +410,7 @@ export function FutureIntelligencePage() {
               </div>
 
               {compareMode && (
-                <div 
+                <div
                   className="mt-4 p-3 flex items-center justify-between"
                   style={{
                     background: 'var(--accent-soft)',
@@ -573,6 +425,7 @@ export function FutureIntelligencePage() {
                   </div>
                   {selectedForComparison.length >= 2 && (
                     <button
+                      onClick={() => setShowComparison(true)}
                       className="px-3 py-1.5 text-xs font-bold uppercase"
                       style={{
                         background: 'var(--accent-primary)',
@@ -584,7 +437,58 @@ export function FutureIntelligencePage() {
                   )}
                 </div>
               )}
+
+              {fitsError && (
+                <div role="alert" className="mt-4 p-3 text-xs" style={{ background: '#FEF3C7', border: '1px solid #FDE68A', color: '#78350F' }}>
+                  {fitsError}
+                </div>
+              )}
             </div>
+
+            {/* Comparison */}
+            {showComparison && comparedPaths.length >= 2 && (
+              <div className="px-4 md:px-6 mb-4">
+                <div style={{ background: 'var(--bg-card)', border: '2px solid var(--accent-primary)' }}>
+                  <div className="px-4 py-3 flex items-center justify-between" style={{ borderBottom: '1px solid var(--border-soft)' }}>
+                    <h2 className="text-sm font-bold uppercase tracking-wide" style={{ color: 'var(--text-primary)' }}>Comparing {comparedPaths.length} paths</h2>
+                    <button onClick={() => setShowComparison(false)} aria-label="Close comparison" className="p-1" style={{ color: 'var(--text-secondary)' }}>
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr>
+                          <th className="px-4 py-2 text-left" style={{ color: 'var(--text-tertiary)' }} />
+                          {comparedPaths.map((p) => (
+                            <th key={p.id} className="px-4 py-2 text-left font-bold" style={{ color: 'var(--text-primary)' }}>{p.title}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {[
+                          { label: 'Your match', value: (p: CareerPath) => (p.hasFit ? `${p.aiMatchConfidence}%` : '—') },
+                          { label: 'Based on', value: (p: CareerPath) => (p.basedOn.length ? p.basedOn.slice(0, 3).map((b) => b.subject).join(', ') : 'No results yet') },
+                          { label: 'Timeline', value: (p: CareerPath) => p.timeline },
+                          { label: 'Difficulty', value: (p: CareerPath) => getDifficultyLabel(p.difficulty).label },
+                          { label: 'Competition', value: (p: CareerPath) => `${p.competitionIntensity}/10` },
+                          { label: 'Daily effort', value: (p: CareerPath) => p.dailyEffort },
+                          { label: 'Exams & routes', value: (p: CareerPath) => p.examRequired.join(', ') },
+                          { label: 'Outcomes', value: (p: CareerPath) => p.careerOutcomes.slice(0, 3).join(', ') },
+                        ].map((row) => (
+                          <tr key={row.label} style={{ borderTop: '1px solid var(--border-soft)' }}>
+                            <td className="px-4 py-2 font-bold whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>{row.label}</td>
+                            {comparedPaths.map((p) => (
+                              <td key={p.id} className="px-4 py-2 align-top" style={{ color: 'var(--text-primary)' }}>{row.value(p)}</td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Career Paths Grid */}
             <div className="px-4 md:px-6 pb-12">
@@ -645,7 +549,7 @@ export function FutureIntelligencePage() {
                             </p>
                           </div>
 
-                          <div 
+                          <div
                             className="p-3"
                             style={{
                               background: 'var(--bg-secondary)',
@@ -656,27 +560,27 @@ export function FutureIntelligencePage() {
                               <span className="text-xs font-bold" style={{ color: 'var(--text-secondary)' }}>
                                 Match Score
                               </span>
-                              <span 
+                              <span
                                 className="text-xl font-bold"
-                                style={{ color: getMatchColor(path.aiMatchConfidence) }}
+                                style={{ color: path.hasFit ? getMatchColor(path.aiMatchConfidence) : 'var(--text-tertiary)' }}
                               >
-                                {path.aiMatchConfidence}%
+                                {path.hasFit ? `${path.aiMatchConfidence}%` : '—'}
                               </span>
                             </div>
-                            <div 
+                            <div
                               className="w-full h-2 mb-2"
                               style={{ background: 'var(--border-soft)' }}
                             >
                               <div
                                 className="h-2 transition-all duration-500"
                                 style={{
-                                  width: `${path.aiMatchConfidence}%`,
+                                  width: `${path.hasFit ? path.aiMatchConfidence : 0}%`,
                                   background: getMatchColor(path.aiMatchConfidence),
                                 }}
                               />
                             </div>
                             <div className="text-[10px]" style={{ color: 'var(--text-tertiary)' }}>
-                              Based on: {path.topSkills.slice(0, 2).join(', ')}
+                              {path.hasFit ? `Based on your results in: ${path.basedOn.slice(0, 3).map((b) => b.subject).join(', ')}` : 'No results yet in the subjects this path relies on'}
                             </div>
                           </div>
                         </div>
@@ -684,7 +588,7 @@ export function FutureIntelligencePage() {
                         {/* MIDDLE SECTION */}
                         <div className="w-full flex-1 grid grid-cols-2 md:grid-cols-2 gap-3 md:gap-4">
                           <div className="flex items-start gap-3">
-                            <div 
+                            <div
                               className="w-10 h-10 flex items-center justify-center flex-shrink-0"
                               style={{
                                 background: 'var(--accent-soft)',
@@ -704,7 +608,7 @@ export function FutureIntelligencePage() {
                           </div>
 
                           <div className="flex items-start gap-3">
-                            <div 
+                            <div
                               className="w-10 h-10 flex items-center justify-center flex-shrink-0"
                               style={{
                                 background: 'var(--accent-soft)',
@@ -724,7 +628,7 @@ export function FutureIntelligencePage() {
                           </div>
 
                           <div className="flex items-start gap-3">
-                            <div 
+                            <div
                               className="w-10 h-10 flex items-center justify-center flex-shrink-0"
                               style={{
                                 background: 'var(--accent-soft)',
@@ -744,7 +648,7 @@ export function FutureIntelligencePage() {
                           </div>
 
                           <div className="flex items-start gap-3">
-                            <div 
+                            <div
                               className="w-10 h-10 flex items-center justify-center flex-shrink-0"
                               style={{
                                 background: 'var(--accent-soft)',
@@ -757,7 +661,7 @@ export function FutureIntelligencePage() {
                               <div className="text-[10px] uppercase font-bold tracking-wide mb-1" style={{ color: 'var(--text-tertiary)' }}>
                                 Difficulty
                               </div>
-                              <div 
+                              <div
                                 className="text-sm font-bold"
                                 style={{ color: difficultyInfo.color }}
                               >
@@ -787,7 +691,7 @@ export function FutureIntelligencePage() {
                             </div>
                           </div>
 
-                          <div 
+                          <div
                             className="col-span-2 p-3"
                             style={{
                               background: 'var(--accent-soft)',
@@ -801,9 +705,23 @@ export function FutureIntelligencePage() {
                                   AI Insight
                                 </div>
                                 <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                                  {insightsLoading && !careerInsights[path.id]
-                                    ? 'Generating a personalized insight from your real performance data…'
-                                    : path.aiInsight}
+                                  {insightsLoading && !path.hasFit ? 'Loading your results…' : path.aiInsight}
+                                  {path.hasFit && !careerInsights[path.id] && (
+                                    <div className="mt-2">
+                                      {insightStatus[path.id] && insightStatus[path.id] !== 'loading' && (
+                                        <p className="text-[11px] mb-1" style={{ color: '#B45309' }}>{insightStatus[path.id]}</p>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={(e) => { e.stopPropagation(); void requestInsight(path.id); }}
+                                        disabled={insightStatus[path.id] === 'loading'}
+                                        className="text-[11px] font-bold underline disabled:opacity-50"
+                                        style={{ color: 'var(--accent-primary)' }}
+                                      >
+                                        {insightStatus[path.id] === 'loading' ? 'Generating…' : 'Get AI insight'}
+                                      </button>
+                                    </div>
+                                  )}
                                 </div>
                               </div>
                             </div>
@@ -812,7 +730,7 @@ export function FutureIntelligencePage() {
 
                         {/* RIGHT SECTION - DEPTH SELECTOR */}
                         <div className="w-full lg:flex-shrink-0 lg:w-[240px]">
-                          <div 
+                          <div
                             className="p-4"
                             style={{
                               background: 'var(--bg-secondary)',
@@ -856,7 +774,7 @@ export function FutureIntelligencePage() {
                               })}
                             </div>
 
-                            <div 
+                            <div
                               className="mt-3 p-2 text-[10px]"
                               style={{
                                 background: 'var(--accent-soft)',
@@ -881,7 +799,7 @@ export function FutureIntelligencePage() {
         {currentLevel === 2 && selectedPath && (
           <div>
             {/* Header */}
-            <div 
+            <div
               className="px-4 md:px-6 py-5 mb-4 md:mb-6"
               style={{
                 background: 'var(--bg-card)',
@@ -901,7 +819,7 @@ export function FutureIntelligencePage() {
                   >
                     <ArrowLeft className="w-4 h-4" />
                   </button>
-                  
+
                   <div>
                     <h1 className="text-xl md:text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>
                       {selectedPath.title}
@@ -920,7 +838,7 @@ export function FutureIntelligencePage() {
               </div>
 
               {/* DEPTH MODE SELECTOR - Segmented Control */}
-              <div 
+              <div
                 className="mt-6 grid grid-cols-2 lg:flex lg:items-center gap-1 p-1"
                 style={{
                   background: 'var(--bg-secondary)',
@@ -930,7 +848,7 @@ export function FutureIntelligencePage() {
                 {depthModes.map((mode) => {
                   const Icon = mode.icon;
                   const isActive = depthMode === mode.id;
-                  
+
                   return (
                     <button
                       key={mode.id}
@@ -954,7 +872,7 @@ export function FutureIntelligencePage() {
 
             {/* AI Message Banner */}
             <div className="px-4 md:px-6 mb-4 md:mb-6">
-              <div 
+              <div
                 className="p-4"
                 style={{
                   background: 'var(--accent-soft)',
@@ -977,7 +895,7 @@ export function FutureIntelligencePage() {
             </div>
 
             {/* Content Area with Transition */}
-            <div 
+            <div
               className="px-4 md:px-6 pb-12 transition-opacity duration-200"
               style={{ opacity: isTransitioning ? 0 : 1 }}
             >
@@ -985,14 +903,14 @@ export function FutureIntelligencePage() {
               {depthMode === 1 && (
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 md:gap-6">
                   {/* Journey Phases */}
-                  <div 
-                    className="xl:col-span-2"
+                  <div
+                    className="lg:col-span-2"
                     style={{
                       background: 'var(--bg-card)',
                       border: '1px solid var(--border-soft)',
                     }}
                   >
-                    <div 
+                    <div
                       className="px-5 py-4"
                       style={{ borderBottom: '1px solid var(--border-soft)' }}
                     >
@@ -1007,7 +925,7 @@ export function FutureIntelligencePage() {
                       <div className="space-y-4">
                         {selectedPath.journeyPhases.map((phase, idx) => (
                           <div key={idx} className="flex items-center gap-4">
-                            <div 
+                            <div
                               className="w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 text-sm font-bold"
                               style={{
                                 background: 'var(--accent-soft)',
@@ -1029,13 +947,13 @@ export function FutureIntelligencePage() {
                   </div>
 
                   {/* Career Outcomes */}
-                  <div 
+                  <div
                     style={{
                       background: 'var(--bg-card)',
                       border: '1px solid var(--border-soft)',
                     }}
                   >
-                    <div 
+                    <div
                       className="px-5 py-4"
                       style={{ borderBottom: '1px solid var(--border-soft)' }}
                     >
@@ -1062,14 +980,14 @@ export function FutureIntelligencePage() {
                   </div>
 
                   {/* Timeline */}
-                  <div 
-                    className="col-span-3"
+                  <div
+                    className="lg:col-span-3"
                     style={{
                       background: 'var(--bg-card)',
                       border: '1px solid var(--border-soft)',
                     }}
                   >
-                    <div 
+                    <div
                       className="px-5 py-4"
                       style={{ borderBottom: '1px solid var(--border-soft)' }}
                     >
@@ -1078,10 +996,10 @@ export function FutureIntelligencePage() {
                       </h2>
                     </div>
                     <div className="p-5">
-                      <div className="flex items-center justify-between">
+                      <div className="grid grid-cols-2 md:flex md:items-center md:justify-between gap-2">
                         {selectedPath.studyStages.map((stage, idx) => (
-                          <div key={idx} className="flex-1 text-center">
-                            <div 
+                          <div key={idx} className="md:flex-1 text-center">
+                            <div
                               className="px-3 py-2 text-xs font-semibold"
                               style={{
                                 background: 'var(--accent-soft)',
@@ -1102,34 +1020,36 @@ export function FutureIntelligencePage() {
               {depthMode === 2 && (
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 md:gap-6">
                   {/* Required Skills with Match */}
-                  <div 
-                    className="xl:col-span-2"
+                  <div
+                    className="lg:col-span-2"
                     style={{
                       background: 'var(--bg-card)',
                       border: '1px solid var(--border-soft)',
                     }}
                   >
-                    <div 
+                    <div
                       className="px-5 py-4"
                       style={{ borderBottom: '1px solid var(--border-soft)' }}
                     >
                       <h2 className="text-lg font-bold" style={{ color: 'var(--text-primary)' }}>
-                        Required Skills & Your Match
+                        Your Results for This Path
                       </h2>
                     </div>
                     <div className="p-5">
                       <div className="space-y-4">
-                        {Object.entries(selectedPath.skillMatch).map(([skill, value]) => (
+                        {!selectedPath.hasFit ? (
+                          <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Your match appears here once you have results in {selectedPath.subjectAlignment.map((a) => a.subject).slice(0, 2).join(' or ')}.</p>
+                        ) : (Object.entries(selectedPath.skillMatch) as [keyof CareerSkillMatch, number][]).map(([skill, value]) => (
                           <div key={skill}>
                             <div className="flex items-center justify-between mb-2">
-                              <span className="text-xs capitalize font-semibold" style={{ color: 'var(--text-primary)' }}>
-                                {skill.replace(/([A-Z])/g, ' $1').trim()}
+                              <span className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                                {SKILL_LABELS[skill]}
                               </span>
-                              <span className="text-xs font-bold" style={{ color: value < 70 ? '#EF4444' : 'var(--accent-primary)' }}>
+                              <span className="text-xs font-bold" style={{ color: value < WEAK_SIGNAL_BELOW ? '#EF4444' : 'var(--accent-primary)' }}>
                                 {value}%
                               </span>
                             </div>
-                            <div 
+                            <div
                               className="w-full h-2"
                               style={{ background: 'var(--bg-secondary)' }}
                             >
@@ -1147,7 +1067,7 @@ export function FutureIntelligencePage() {
 
                       {/* Weak Skills Highlight */}
                       {selectedPath.weakSkills.length > 0 && (
-                        <div 
+                        <div
                           className="mt-6 p-4"
                           style={{
                             background: '#FEF3C7',
@@ -1155,7 +1075,7 @@ export function FutureIntelligencePage() {
                           }}
                         >
                           <div className="text-xs font-bold mb-2" style={{ color: '#78350F' }}>
-                            Skills to Develop
+                            Areas to Work On
                           </div>
                           {selectedPath.weakSkills.map((skill, idx) => (
                             <div key={idx} className="text-xs" style={{ color: '#78350F' }}>
@@ -1168,13 +1088,13 @@ export function FutureIntelligencePage() {
                   </div>
 
                   {/* Subject Alignment */}
-                  <div 
+                  <div
                     style={{
                       background: 'var(--bg-card)',
                       border: '1px solid var(--border-soft)',
                     }}
                   >
-                    <div 
+                    <div
                       className="px-5 py-4"
                       style={{ borderBottom: '1px solid var(--border-soft)' }}
                     >
@@ -1193,7 +1113,7 @@ export function FutureIntelligencePage() {
                               {item.importance}%
                             </span>
                           </div>
-                          <div 
+                          <div
                             className="w-full h-1.5"
                             style={{ background: 'var(--bg-secondary)' }}
                           >
@@ -1211,19 +1131,19 @@ export function FutureIntelligencePage() {
                   </div>
 
                   {/* Exams Required */}
-                  <div 
-                    className="col-span-3"
+                  <div
+                    className="lg:col-span-3"
                     style={{
                       background: 'var(--bg-card)',
                       border: '1px solid var(--border-soft)',
                     }}
                   >
-                    <div 
+                    <div
                       className="px-5 py-4"
                       style={{ borderBottom: '1px solid var(--border-soft)' }}
                     >
                       <h2 className="text-lg font-bold" style={{ color: 'var(--text-primary)' }}>
-                        Exams Required
+                        Exams & Routes
                       </h2>
                     </div>
                     <div className="p-5">
@@ -1241,6 +1161,17 @@ export function FutureIntelligencePage() {
                           </div>
                         ))}
                       </div>
+                      {selectedPath.alternativeRoutes.length > 0 && (
+                        <p className="text-xs mt-4" style={{ color: 'var(--text-secondary)' }}>
+                          <span className="font-bold">Other ways in: </span>{selectedPath.alternativeRoutes.join(' · ')}
+                        </p>
+                      )}
+                      {selectedPath.hasFit && selectedPath.basedOn.length > 0 && (
+                        <p className="text-xs mt-2" style={{ color: 'var(--text-secondary)' }}>
+                          <span className="font-bold">Your match is based on: </span>
+                          {selectedPath.basedOn.map((b) => `${b.subject} ${b.score}%${b.source === 'practice' ? ' (practice)' : ''}`).join(' · ')}
+                        </p>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1250,14 +1181,14 @@ export function FutureIntelligencePage() {
               {depthMode === 3 && (
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 md:gap-6">
                   {/* Daily Time Breakdown */}
-                  <div 
-                    className="xl:col-span-2"
+                  <div
+                    className="lg:col-span-2"
                     style={{
                       background: 'var(--bg-card)',
                       border: '1px solid var(--border-soft)',
                     }}
                   >
-                    <div 
+                    <div
                       className="px-5 py-4"
                       style={{ borderBottom: '1px solid var(--border-soft)' }}
                     >
@@ -1280,7 +1211,7 @@ export function FutureIntelligencePage() {
                                 {item.hours}h
                               </span>
                             </div>
-                            <div 
+                            <div
                               className="w-full h-3"
                               style={{ background: 'var(--bg-secondary)' }}
                             >
@@ -1297,7 +1228,7 @@ export function FutureIntelligencePage() {
                       </div>
 
                       {/* Total */}
-                      <div 
+                      <div
                         className="mt-6 p-4"
                         style={{
                           background: 'var(--accent-soft)',
@@ -1317,35 +1248,35 @@ export function FutureIntelligencePage() {
                   </div>
 
                   {/* Success Probability */}
-                  <div 
+                  <div
                     style={{
                       background: 'var(--bg-card)',
                       border: '1px solid var(--border-soft)',
                     }}
                   >
-                    <div 
+                    <div
                       className="px-5 py-4"
                       style={{ borderBottom: '1px solid var(--border-soft)' }}
                     >
                       <h2 className="text-sm font-bold uppercase tracking-wide" style={{ color: 'var(--text-primary)' }}>
-                        Success Probability
+                        Your Readiness
                       </h2>
                     </div>
                     <div className="p-5">
                       <div className="text-center mb-4">
-                        <div 
+                        <div
                           className="text-4xl font-bold mb-2"
                           style={{ color: 'var(--accent-primary)' }}
                         >
-                          {userData.currentReadiness}%
+                          {userData.currentReadiness === null ? '—' : `${userData.currentReadiness}%`}
                         </div>
                         <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                          Current Readiness
+                          Average practice mastery
                         </p>
                       </div>
 
                       <div className="space-y-3">
-                        <div 
+                        <div
                           className="p-3"
                           style={{
                             background: 'var(--bg-secondary)',
@@ -1353,14 +1284,14 @@ export function FutureIntelligencePage() {
                           }}
                         >
                           <p className="text-xs mb-1" style={{ color: 'var(--text-secondary)' }}>
-                            Current pace
+                            Recent test accuracy
                           </p>
                           <p className="text-lg font-bold" style={{ color: 'var(--text-primary)' }}>
-                            {userData.currentPace}%
+                            {userData.currentPace === null ? '—' : `${userData.currentPace}%`}
                           </p>
                         </div>
 
-                        <div 
+                        <div
                           className="p-3"
                           style={{
                             background: 'var(--accent-soft)',
@@ -1368,10 +1299,10 @@ export function FutureIntelligencePage() {
                           }}
                         >
                           <p className="text-xs mb-1" style={{ color: 'var(--text-secondary)' }}>
-                            With optimization
+                            Planned study time
                           </p>
                           <p className="text-lg font-bold" style={{ color: 'var(--accent-primary)' }}>
-                            {calculateSuccessProbability(dailyHours)}%
+                            {dailyHours}h/day · {Math.round(dailyHours * 7)}h/week
                           </p>
                         </div>
                       </div>
@@ -1379,15 +1310,15 @@ export function FutureIntelligencePage() {
                   </div>
 
                   {/* Bottleneck Warnings */}
-                  <div 
-                    className="col-span-3"
+                  <div
+                    className="lg:col-span-3"
                     style={{
                       background: 'var(--bg-card)',
                       border: '1px solid var(--border-soft)',
                       borderLeft: '4px solid #F59E0B',
                     }}
                   >
-                    <div 
+                    <div
                       className="px-5 py-4"
                       style={{ borderBottom: '1px solid var(--border-soft)' }}
                     >
@@ -1398,6 +1329,11 @@ export function FutureIntelligencePage() {
                     </div>
                     <div className="p-5">
                       <div className="grid grid-cols-2 gap-4">
+                        {selectedPath.weakSkills.length === 0 && (
+                          <p className="col-span-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                            {selectedPath.hasFit ? `Nothing is below ${WEAK_SIGNAL_BELOW}% for this path.` : 'Bottlenecks appear here once you have results in this path’s subjects.'}
+                          </p>
+                        )}
                         {selectedPath.weakSkills.map((skill, idx) => (
                           <div
                             key={idx}
@@ -1425,23 +1361,23 @@ export function FutureIntelligencePage() {
               {depthMode === 4 && (
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 md:gap-6">
                   {/* Effort Simulation */}
-                  <div 
-                    className="xl:col-span-2"
+                  <div
+                    className="lg:col-span-2"
                     style={{
                       background: 'var(--bg-card)',
                       border: '1px solid var(--border-soft)',
                     }}
                   >
-                    <div 
+                    <div
                       className="px-5 py-4"
                       style={{ borderBottom: '1px solid var(--border-soft)' }}
                     >
                       <h2 className="text-lg font-bold flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
                         <Calculator className="w-5 h-5" />
-                        Effort Simulation Engine
+                        Study Time Planner
                       </h2>
                       <p className="text-xs mt-1" style={{ color: 'var(--text-secondary)' }}>
-                        Adjust daily study hours to see outcome predictions
+                        See what a daily routine adds up to. Results depend on many things, so no rank or success is predicted.
                       </p>
                     </div>
                     <div className="p-5">
@@ -1456,7 +1392,7 @@ export function FutureIntelligencePage() {
                         </div>
                         <input
                           type="range"
-                          min="3"
+                          min="1"
                           max="12"
                           step="0.5"
                           value={dailyHours}
@@ -1465,80 +1401,59 @@ export function FutureIntelligencePage() {
                           style={{ accentColor: 'var(--accent-primary)' }}
                         />
                         <div className="flex items-center justify-between text-xs mt-2" style={{ color: 'var(--text-tertiary)' }}>
-                          <span>3h</span>
+                          <span>1h</span>
                           <span>12h</span>
                         </div>
                       </div>
 
-                      {/* Outcomes */}
-                      <div className="space-y-3">
+                      {/* What the routine adds up to */}
+                      <div className="grid grid-cols-3 gap-3">
                         {[
-                          { hours: 3, outcome: 'Rank 800-1000', prob: 50 },
-                          { hours: 5, outcome: 'Rank 600-800', prob: 65 },
-                          { hours: 7, outcome: 'Rank 350-550', prob: 78 },
-                          { hours: 9, outcome: 'Rank 150-300', prob: 88 },
-                        ].map((scenario, idx) => (
-                          <div
-                            key={idx}
-                            className="p-4 flex items-center justify-between"
-                            style={{
-                              background: Math.round(dailyHours) === scenario.hours ? 'var(--accent-soft)' : 'var(--bg-secondary)',
-                              border: '1px solid',
-                              borderColor: Math.round(dailyHours) === scenario.hours ? 'var(--accent-border)' : 'var(--border-soft)',
-                            }}
-                          >
-                            <div>
-                              <div className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
-                                {scenario.hours}h/day → {scenario.outcome}
-                              </div>
-                              <div className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>
-                                Success: {scenario.prob}%
-                              </div>
-                            </div>
-                            {Math.round(dailyHours) === scenario.hours && (
-                              <div 
-                                className="px-2 py-1 text-[9px] font-bold uppercase"
-                                style={{
-                                  background: 'var(--accent-primary)',
-                                  color: '#ffffff',
-                                }}
-                              >
-                                Current
-                              </div>
-                            )}
+                          { label: 'Per week', value: `${Math.round(dailyHours * 7)}h` },
+                          { label: 'Per month', value: `${Math.round(dailyHours * 30)}h` },
+                          { label: 'Per year', value: `${Math.round(dailyHours * 365).toLocaleString()}h` },
+                        ].map((row) => (
+                          <div key={row.label} className="p-4 text-center" style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-soft)' }}>
+                            <div className="text-lg font-bold" style={{ color: 'var(--text-primary)' }}>{row.value}</div>
+                            <div className="text-[10px] uppercase tracking-wide" style={{ color: 'var(--text-secondary)' }}>{row.label}</div>
                           </div>
                         ))}
                       </div>
+                      <p className="text-xs mt-4" style={{ color: 'var(--text-secondary)' }}>
+                        Typical effort for {selectedPath.title}: {selectedPath.dailyEffort}.
+                      </p>
                     </div>
                   </div>
 
                   {/* Skill Gap Matrix */}
-                  <div 
+                  <div
                     style={{
                       background: 'var(--bg-card)',
                       border: '1px solid var(--border-soft)',
                     }}
                   >
-                    <div 
+                    <div
                       className="px-5 py-4"
                       style={{ borderBottom: '1px solid var(--border-soft)' }}
                     >
                       <h2 className="text-sm font-bold uppercase tracking-wide" style={{ color: 'var(--text-primary)' }}>
-                        Skill Gap Analysis
+                        Gap to ${WEAK_SIGNAL_BELOW}%
                       </h2>
                     </div>
                     <div className="p-5 space-y-3">
-                      {Object.entries(selectedPath.skillMatch).slice(0, 4).map(([skill, value]) => {
-                        const required = 85;
+                      {!selectedPath.hasFit ? (
+                        <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Skill gaps appear here once you have test results.</p>
+                      ) : (Object.entries(selectedPath.skillMatch) as [keyof CareerSkillMatch, number][]).map(([skill, value]) => {
+                        const required = WEAK_SIGNAL_BELOW;
                         const gap = Math.max(0, required - value);
-                        
+
                         return (
                           <div key={skill}>
                             <div className="text-[10px] font-bold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                              {skill.replace(/([A-Z])/g, ' $1').trim()}
+                              {SKILL_LABELS[skill]}
                             </div>
                             <div className="flex items-center gap-2">
-                              <div 
+                              <div
                                 className="flex-1 h-2"
                                 style={{ background: 'var(--bg-secondary)' }}
                               >

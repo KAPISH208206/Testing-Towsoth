@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { LayoutDashboard, BookOpen, ClipboardCheck, CalendarCheck, BarChart3, MessageSquare, Sparkles, LogOut, Bell, Menu, X } from 'lucide-react';
-import { FACULTY_NAV_ITEMS, type FacultyPageKey } from '../../types/navigation';
+import { LayoutDashboard, BookOpen, ClipboardCheck, CalendarCheck, BarChart3, MessageSquare, Sparkles, LogOut, Bell, Menu, X, KeyRound } from 'lucide-react';
+import { FACULTY_NAV_ITEMS, FACULTY_PAGE_KEYS, type FacultyPageKey } from '../../types/navigation';
 import { useSession } from '../../../auth/SessionContext';
+import { ChangePasswordDialog } from '../../../auth/ChangePasswordDialog';
 import { useFacultyData } from '../../contexts/FacultyDataContext';
 
 const ICONS: Record<FacultyPageKey, typeof LayoutDashboard> = {
@@ -25,6 +26,17 @@ export function FacultyLayout({ activePage, onNavigate, children }: FacultyLayou
   const { notifications, unreadNotificationCount, markNotificationRead, markAllNotificationsRead } = useFacultyData();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
+  const [showChangePassword, setShowChangePassword] = useState(false);
+
+  // Notification links the server writes for faculty are page keys
+  // ("subjects", "communication", "reports", ...).
+  const openNotification = (n: { id: string; readAt: string | null; link?: string | null }) => {
+    if (!n.readAt) markNotificationRead(n.id);
+    if (n.link && (FACULTY_PAGE_KEYS as readonly string[]).includes(n.link)) {
+      setShowNotifications(false);
+      onNavigate(n.link as FacultyPageKey);
+    }
+  };
 
   return (
     <div className="h-screen w-screen flex bg-[#f5f6f8] overflow-hidden">
@@ -43,7 +55,7 @@ export function FacultyLayout({ activePage, onNavigate, children }: FacultyLayou
           </div>
           <div className="min-w-0">
             <div className="text-[13px] font-semibold text-[#111827] truncate">Towsoth Edu</div>
-            <div className="text-[10px] text-[#6b7280] truncate">Faculty Panel</div>
+            <div className="text-[10px] text-[#6b7280] truncate">{session.institutionName || 'Faculty Panel'}</div>
           </div>
           <button onClick={() => setMobileOpen(false)} className="ml-auto lg:hidden p-1">
             <X className="w-4 h-4 text-[#6b7280]" />
@@ -74,7 +86,14 @@ export function FacultyLayout({ activePage, onNavigate, children }: FacultyLayou
           })}
         </nav>
 
-        <div className="p-3 border-t border-[#e5e7eb]">
+        <div className="p-3 border-t border-[#e5e7eb] space-y-1">
+          <button
+            onClick={() => { setShowChangePassword(true); setMobileOpen(false); }}
+            className="w-full flex items-center gap-2 px-3 py-2 text-[13px] text-[#374151] hover:bg-[#f9fafb] transition-colors"
+          >
+            <KeyRound className="w-4 h-4" />
+            Change password
+          </button>
           <button
             onClick={logout}
             className="w-full flex items-center gap-2 px-3 py-2 text-[13px] text-[#dc2626] hover:bg-[#fef2f2] transition-colors"
@@ -87,7 +106,7 @@ export function FacultyLayout({ activePage, onNavigate, children }: FacultyLayou
 
       <div className="flex-1 flex flex-col min-w-0">
         <header className="h-16 bg-white border-b border-[#d1d5db] flex items-center justify-between px-4 lg:px-6 flex-shrink-0">
-          <button onClick={() => setMobileOpen(true)} className="lg:hidden p-2">
+          <button onClick={() => setMobileOpen(true)} className="lg:hidden p-2" aria-label="Open menu">
             <Menu className="w-5 h-5 text-[#374151]" />
           </button>
 
@@ -95,6 +114,7 @@ export function FacultyLayout({ activePage, onNavigate, children }: FacultyLayou
             <div className="relative">
               <button
                 onClick={() => setShowNotifications((v) => !v)}
+                aria-label="Notifications"
                 className="relative p-2 hover:bg-[#f3f4f6] rounded transition-colors"
               >
                 <Bell className="w-5 h-5 text-[#374151]" />
@@ -124,7 +144,7 @@ export function FacultyLayout({ activePage, onNavigate, children }: FacultyLayou
                     notifications.map((n) => (
                       <button
                         key={n.id}
-                        onClick={() => !n.readAt && markNotificationRead(n.id)}
+                        onClick={() => openNotification(n)}
                         className={`w-full text-left px-4 py-3 border-b border-[#f3f4f6] hover:bg-[#f9fafb] transition-colors ${
                           !n.readAt ? 'bg-[#eff6ff]' : ''
                         }`}
@@ -155,6 +175,7 @@ export function FacultyLayout({ activePage, onNavigate, children }: FacultyLayou
 
         <main className="flex-1 overflow-y-auto">{children}</main>
       </div>
+      <ChangePasswordDialog open={showChangePassword} onClose={() => setShowChangePassword(false)} />
     </div>
   );
 }

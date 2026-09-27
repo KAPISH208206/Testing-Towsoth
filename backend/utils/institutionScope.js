@@ -6,7 +6,7 @@
 // (and potentially drifting from) its own copy.
 
 const Institution = require("../models/Institution");
-const { sendError } = require("./apiResponse");
+const { sendError, sendServerError } = require("./apiResponse");
 
 // Stamps institutionId onto a create payload from the requester's own
 // account — never trust a client-supplied institutionId on create.
@@ -19,6 +19,16 @@ const sameInstitution = (doc, req) => req.userRole === "super_admin" || doc.inst
 // A Mongo filter object scoping a .find() to the requester's institution
 // (empty filter — see everything — for super_admin).
 const institutionFilter = (req) => (req.userRole === "super_admin" ? {} : { institutionId: req.user?.institutionId ?? null });
+
+// Filter for content a student may read: their institution's content that
+// is shared with every batch, targeted at their batch, or at them alone.
+const studentContentScope = (req) => ({
+  institutionId: req.user?.institutionId ?? null,
+  $and: [
+    { $or: [{ batchId: null }, { batchId: req.user?.batchId ?? "__none__" }] },
+    { $or: [{ studentId: null }, { studentId: req.user?._id }] },
+  ],
+});
 
 // Route middleware gating a feature behind SuperAdmin's per-institution
 // featuresEnabled toggle (Institutions → Manage Features). Before this,
@@ -37,8 +47,8 @@ const requireFeature = (featureId) => async (req, res, next) => {
     }
     next();
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
-module.exports = { withInstitution, sameInstitution, institutionFilter, requireFeature };
+module.exports = { withInstitution, sameInstitution, institutionFilter, studentContentScope, requireFeature };

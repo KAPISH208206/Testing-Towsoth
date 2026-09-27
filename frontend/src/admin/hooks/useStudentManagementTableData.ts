@@ -73,12 +73,14 @@ export function useStudentManagementTableData() {
       const matchesRisk = selectedRisk === 'all' || student.riskLevel === selectedRisk;
       const matchesStatus = selectedStatus === 'all' || student.status === selectedStatus;
 
+      const pct = student.percentage;
       const matchesPercentage =
         percentageRange === 'all' ||
-        (percentageRange === '90+' && student.percentage >= 90) ||
-        (percentageRange === '75-90' && student.percentage >= 75 && student.percentage < 90) ||
-        (percentageRange === '60-75' && student.percentage >= 60 && student.percentage < 75) ||
-        (percentageRange === '40-60' && student.percentage >= 40 && student.percentage < 60);
+        (pct !== null && (
+        (percentageRange === '90+' && pct >= 90) ||
+        (percentageRange === '75-90' && pct >= 75 && pct < 90) ||
+        (percentageRange === '60-75' && pct >= 60 && pct < 75) ||
+        (percentageRange === '40-60' && pct >= 40 && pct < 60)));
 
       const matchesTags = selectedTags.length === 0 || selectedTags.some((tag) => student.academicTags.includes(tag));
 

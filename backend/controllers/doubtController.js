@@ -1,6 +1,6 @@
 const Doubt = require("../models/Doubt");
 const DoubtAnswer = require("../models/DoubtAnswer");
-const { sendSuccess, sendError } = require("../utils/apiResponse");
+const { sendSuccess, sendError, sendServerError } = require("../utils/apiResponse");
 const { institutionFilter } = require("../utils/institutionScope");
 
 const toId = (doc) => {
@@ -33,7 +33,7 @@ const getDoubts = async (req, res) => {
 
     return sendSuccess(res, 200, "Doubts fetched", { doubts: shaped });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -55,7 +55,7 @@ const createDoubt = async (req, res) => {
 
     return sendSuccess(res, 201, "Doubt posted", { doubt: toId(doubt) });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -76,7 +76,7 @@ const getDoubtDetail = async (req, res) => {
       answers: answers.map(toId),
     });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -107,7 +107,7 @@ const answerDoubt = async (req, res) => {
 
     return sendSuccess(res, 201, "Answer posted", { answer: toId(answer) });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 

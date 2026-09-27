@@ -52,9 +52,51 @@ interface ApiResponse<T> {
   data: T;
 }
 
-export async function getRecentTestResults() {
-  const res = await api.get<ApiResponse<{ results: CompletedTestItem[] }>>("/tests/recent");
-  return res.data.results;
+/** A stored test result, normalised for the Recent Results views. */
+export interface RecentTestResult {
+  id: string;
+  name: string;
+  subject: string;
+  type: "recursive" | "mock" | "chapter";
+  date: string;
+  takenAt: string;
+  score: number;
+  accuracy: number | null;
+  percentile: number | null;
+  attemptNumber: number;
+  trend: "up" | "down" | null;
+  improvement: string | null;
+  topicBreakdown: TopicBreakdownItem[];
+  weakConcepts: string[];
+  fixPlanGenerated: boolean;
+}
+
+interface RecentResultApiItem {
+  _id: string; testName: string; subjectName: string; testType?: RecentTestResult["type"]; takenAt: string;
+  score: number; accuracy?: number | null; percentile?: number | null; attemptNumber?: number;
+  trend: "up" | "down" | null; improvement: string | null;
+  topicBreakdown?: TopicBreakdownItem[]; weakConcepts?: string[]; fixPlanGenerated?: boolean;
+}
+
+export async function getRecentTestResults(limit = 20): Promise<RecentTestResult[]> {
+  const res = await api.get<ApiResponse<{ results: RecentResultApiItem[] }>>(`/tests/recent?limit=${limit}`);
+  return res.data.results.map((r) => ({
+    id: r._id,
+    name: r.testName,
+    subject: r.subjectName,
+    type: r.testType || "mock",
+    date: new Date(r.takenAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }),
+    takenAt: r.takenAt,
+    score: r.score,
+    accuracy: r.accuracy ?? null,
+    percentile: r.percentile ?? null,
+    attemptNumber: r.attemptNumber || 1,
+    trend: r.trend,
+    improvement: r.improvement,
+    topicBreakdown: r.topicBreakdown || [],
+    weakConcepts: r.weakConcepts || [],
+    fixPlanGenerated: !!r.fixPlanGenerated,
+  }));
 }
 
 export async function getUpcomingTests() {
@@ -109,7 +151,68 @@ export async function getFixPlanForTest(testId: string) {
   return res.data.fixPlan;
 }
 
-// kept for compatibility — returns empty structure, real data flows from above
-export function buildMockTestResults() {
-  return null;
+
+/** A fix plan generated server-side from one of the student's own test results. */
+export interface FixPlanSummary {
+  id: string;
+  subjectName: string;
+  weakConcepts: string[];
+  steps: FixPlanStep[];
+  isCompleted: boolean;
+  completedAt: string | null;
+  createdAt: string;
+  testName: string | null;
+  testScore: number | null;
+}
+
+export async function listFixPlans(): Promise<FixPlanSummary[]> {
+  const res = await api.get<ApiResponse<{ plans: FixPlanSummary[] }>>("/tests/fix-plans");
+  return res.data.plans;
+}
+
+export async function completeFixPlan(id: string) {
+  const res = await api.patch<ApiResponse<{ id: string; completedAt: string }>>(`/tests/fix-plans/${encodeURIComponent(id)}/complete`);
+  return res.data;
+}
+
+/** Faculty-graded assessments and attendance for the signed-in student. */
+/** A result figure on the institution's scale: GPA/CGPA, or a percentage. */
+export interface GradeAverage {
+  value: number | null;
+  percentage: number | null;
+  credits: number;
+  earnedCredits: number;
+  /** Letter grade for the average (percentage scale only). */
+  grade: string | null;
+}
+
+export interface ClassResults {
+  assessments: {
+    id: string; name: string; type: string; date: string; subjectId: string; subjectName: string; subjectCode: string;
+    totalMarks: number; weightage: number; marksObtained: number | null; percentage: number | null;
+    grade: string | null; feedback: string; gradedOn: string | null;
+  }[];
+  attendance: {
+    subjectId: string; subjectName: string; total: number; present: number; late: number;
+    absent: number; excused: number; percentage: number | null; lastMarked: string | null;
+    meetsMinimum: boolean | null; canMiss: number | null; mustAttend: number | null;
+  }[];
+  /** Every enrolled subject's result, worked out with the institution's policy. */
+  subjects: {
+    subjectId: string; name: string; code: string; type: string;
+    semester: number | null; credits: number; percentage: number | null;
+    grade: string | null; gradeLabel: string | null; points: number | null; passed: boolean | null;
+    gradedCount: number; assessmentCount: number; attendancePercentage: number | null;
+  }[];
+  /** Per term (semester) — empty when the institution doesn't use terms. */
+  terms: (GradeAverage & { semester: number; subjectCount: number; gradedSubjects: number })[];
+  overall: GradeAverage;
+  attendanceOverall: { percentage: number | null; meetsMinimum: boolean | null; canMiss: number | null; mustAttend: number | null };
+  policy: import('../../services/institutionProfile').AcademicPolicy;
+  summary: { averagePercentage: number | null; attendancePercentage: number | null; gradedCount: number; pendingCount: number };
+}
+
+export async function getClassResults(): Promise<ClassResults> {
+  const res = await api.get<ApiResponse<ClassResults>>("/results");
+  return res.data;
 }

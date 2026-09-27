@@ -1,5 +1,5 @@
 const Notification = require("../models/Notification");
-const { sendSuccess, sendError } = require("../utils/apiResponse");
+const { sendSuccess, sendError, sendServerError } = require("../utils/apiResponse");
 
 const toId = (doc) => {
   const obj = doc.toObject ? doc.toObject() : doc;
@@ -21,7 +21,7 @@ const getNotifications = async (req, res) => {
       unreadCount,
     });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -35,7 +35,7 @@ const markAsRead = async (req, res) => {
     if (!notification) return sendError(res, 404, "Notification not found.");
     return sendSuccess(res, 200, "Marked as read", { notification: toId(notification) });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -47,7 +47,7 @@ const markAllAsRead = async (req, res) => {
     );
     return sendSuccess(res, 200, "All marked as read");
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 

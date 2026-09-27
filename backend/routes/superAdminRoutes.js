@@ -4,6 +4,8 @@ const { protect, requireSuperAdmin } = require("../middleware/authMiddleware");
 const ctrl = require("../controllers/superAdminController");
 const systemCtrl = require("../controllers/systemControlController");
 const aiCtrl = require("../controllers/aiControlController");
+const securityCtrl = require("../controllers/securityController");
+const institutionProfileCtrl = require("../controllers/institutionProfileController");
 
 // Every route here requires a valid super_admin session
 router.use(protect, requireSuperAdmin);
@@ -37,6 +39,9 @@ router.post("/users/:role/:id/reset-password", ctrl.resetUserPassword);
 // Security — active sessions
 router.get("/sessions", ctrl.getActiveSessions);
 router.post("/sessions/:id/terminate", ctrl.terminateSession);
+router.get("/security/events", securityCtrl.getSecurityEvents);
+router.get("/security/policies", securityCtrl.getSecurityPolicies);
+router.get("/templates", institutionProfileCtrl.getTemplateCatalog);
 
 // ── Plans (Plans & Features section) ─────────────────────
 router.get("/plans", ctrl.getPlans);

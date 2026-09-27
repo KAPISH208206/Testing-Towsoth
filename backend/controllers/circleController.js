@@ -4,7 +4,7 @@ const Subject = require("../models/Subject");
 const Task = require("../models/Task");
 const TestResult = require("../models/TestResult");
 const StudentTopicProgress = require("../models/StudentTopicProgress");
-const { sendSuccess, sendError } = require("../utils/apiResponse");
+const { sendSuccess, sendError, sendServerError } = require("../utils/apiResponse");
 const { institutionFilter, withInstitution } = require("../utils/institutionScope");
 
 const toId = (doc) => {
@@ -76,7 +76,7 @@ const getCircles = async (req, res) => {
 
     return sendSuccess(res, 200, "Circles fetched", { circles: shaped, myCircleId });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -95,7 +95,7 @@ const createCircle = async (req, res) => {
 
     return sendSuccess(res, 201, "Circle created", { circle: toId(circle) });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -127,7 +127,7 @@ const joinCircle = async (req, res) => {
     return sendSuccess(res, 200, "Joined circle");
   } catch (err) {
     if (err.code === 11000) return sendError(res, 409, "You're already in another circle. Leave it first to join a different one.");
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -148,7 +148,7 @@ const leaveCircle = async (req, res) => {
 
     return sendSuccess(res, 200, "Left circle");
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 

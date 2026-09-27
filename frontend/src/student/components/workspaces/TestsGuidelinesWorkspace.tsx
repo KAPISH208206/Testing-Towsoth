@@ -5,11 +5,12 @@ import { TestsPage } from '../pages/TestsPage';
 import { EnhancedPerformanceAnalytics } from '@/features/analytics/components';
 import { MistakeAnalysis } from '../MistakeAnalysis';
 import { FixPlanDetail } from '../FixPlanDetail';
-import { PYQSection, RecentResultsSection } from '@/features/tests/components';
+import { ClassResultsSection, FixPlansSection, PYQSection, RecentResultsSection } from '@/features/tests/components';
 import { EnterpriseTestWindow, type TestResults } from '@/features/subjects/components';
-import { Target, ArrowLeft } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import type { RoutePath } from '@/shared/config/routes';
 import { ROUTES } from '@/shared/config/routes';
+import { useInstitutionProfile } from '../../../services/institutionProfile';
 
 interface MistakeCluster {
   cluster: string;
@@ -31,7 +32,7 @@ interface WorkspaceLayoutContext {
   closeMobileSidebar: () => void;
 }
 
-export function TestsGuidelinesWorkspace({ onNavigate, focusModeActive = false, onExitFocusMode, initialSection = 'analytics' }: TestsGuidelinesWorkspaceProps) {
+export function TestsGuidelinesWorkspace({ onNavigate, focusModeActive = false, onExitFocusMode, initialSection = 'class-results' }: TestsGuidelinesWorkspaceProps) {
   const navigate = useNavigate();
   const { section } = useParams<{ section?: string }>();
   const [sidebarCollapsed] = useState(false);
@@ -43,12 +44,14 @@ export function TestsGuidelinesWorkspace({ onNavigate, focusModeActive = false, 
   const [, setTestResults] = useState<TestResults | null>(null);
   const { mobileSidebarOpen, closeMobileSidebar } = useOutletContext<WorkspaceLayoutContext>();
 
-  const allowedSections = ['upcoming', 'pyq', 'results', 'mistakes', 'fix-plans', 'analytics'] as const;
+  const { template } = useInstitutionProfile().profile;
+  const allowedSections = ['upcoming', 'pyq', 'results', 'class-results', 'mistakes', 'fix-plans', 'analytics'] as const;
   const isAllowedSection = (value?: string): value is (typeof allowedSections)[number] => {
+    if (value === 'pyq' && !template.features.previousPapers) return false;
     return Boolean(value) && allowedSections.includes(value as (typeof allowedSections)[number]);
   };
 
-  const fallbackSection = isAllowedSection(initialSection) ? initialSection : 'analytics';
+  const fallbackSection = isAllowedSection(initialSection) ? initialSection : 'class-results';
   const currentSection = isAllowedSection(section) ? section : fallbackSection;
 
   useEffect(() => {
@@ -171,7 +174,7 @@ export function TestsGuidelinesWorkspace({ onNavigate, focusModeActive = false, 
               style={{ color: 'var(--accent-primary)' }}
             >
               <ArrowLeft className="w-4 h-4" />
-              <span>Back to Go to Dashboard</span>
+              <span>Back to Dashboard</span>
             </button>
           </div>
         )}
@@ -232,87 +235,9 @@ export function TestsGuidelinesWorkspace({ onNavigate, focusModeActive = false, 
             </>
           )}
 
-          {currentSection === 'fix-plans' && (
-            <div>
-              <div className="mb-6">
-                <h1 className="text-2xl font-bold text-slate-900 mb-2">AI Fix Plans</h1>
-                <p className="text-sm text-slate-600">
-                  Personalized improvement strategies based on your mistake clusters
-                </p>
-              </div>
+          {currentSection === 'fix-plans' && <FixPlansSection />}
 
-              <div className="space-y-4">
-                {[
-                  {
-                    title: 'Fix Conceptual Confusion in EM Induction',
-                    severity: 'High',
-                    estimatedTime: '3 hours',
-                    steps: [
-                      'Watch 2 visual explainers on Lenz Law',
-                      'Solve 10 guided conceptual problems',
-                      'Take EM Induction topic test',
-                      'Review mistakes with detailed solutions'
-                    ],
-                    expectedImprovement: '+12 marks',
-                    status: 'Ready to start'
-                  },
-                  {
-                    title: 'Improve Calculation Speed in Rotational Dynamics',
-                    severity: 'Medium',
-                    estimatedTime: '2 hours',
-                    steps: [
-                      'Practice 15 numerical problems',
-                      'Review formula sheet',
-                      'Timed practice set (20 mins)',
-                      'Analyze time management'
-                    ],
-                    expectedImprovement: '+6 marks',
-                    status: 'In progress (40%)'
-                  },
-                ].map((plan, idx) => (
-                  <div key={idx} className="bg-white border-2 border-blue-200 p-6">
-                    <div className="flex items-start justify-between mb-4">
-                      <div className="flex-1">
-                        <div className="text-sm font-bold text-slate-900 mb-2">{plan.title}</div>
-                        <div className="flex items-center gap-3 mb-3">
-                          <span className={`px-2 py-1 text-xs font-bold ${
-                            plan.severity === 'High' ? 'bg-red-100 text-red-800' :
-                            'bg-orange-100 text-orange-800'
-                          }`}>
-                            {plan.severity} Priority
-                          </span>
-                          <span className="text-xs text-slate-600">⏱ {plan.estimatedTime}</span>
-                          <span className="text-xs font-bold text-emerald-600">{plan.expectedImprovement}</span>
-                        </div>
-                      </div>
-                      <Target className="w-5 h-5 text-blue-600" />
-                    </div>
-
-                    <div className="bg-slate-50 p-4 mb-4">
-                      <div className="text-xs font-bold text-slate-900 mb-2 uppercase tracking-wider">Fix Steps</div>
-                      <ol className="space-y-2">
-                        {plan.steps.map((step, sidx) => (
-                          <li key={sidx} className="text-xs text-slate-700 flex items-start gap-2">
-                            <span className="text-slate-400 font-bold">{sidx + 1}.</span>
-                            <span>{step}</span>
-                          </li>
-                        ))}
-                      </ol>
-                    </div>
-
-                    <div className="flex items-center gap-3">
-                      <button className="flex-1 px-4 py-2.5 bg-blue-600 text-white text-xs font-bold hover:bg-blue-700">
-                        {plan.status === 'Ready to start' ? 'Start Fix Plan' : 'Continue Plan'}
-                      </button>
-                      {plan.status !== 'Ready to start' && (
-                        <div className="text-xs text-slate-600">{plan.status}</div>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+          {currentSection === 'class-results' && <ClassResultsSection />}
 
           {currentSection === 'analytics' && (
             <EnhancedPerformanceAnalytics />

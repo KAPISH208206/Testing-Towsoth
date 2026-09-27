@@ -118,6 +118,8 @@ export interface Assessment {
   totalMarks: number;
   weightage: number; // percentage contribution to final grade
   date: string;
+  status?: 'Draft' | 'Published';
+  createdBy?: string | null; // Faculty id
 }
 
 export interface AssessmentMark {
@@ -248,11 +250,12 @@ export interface Institution {
   logo?: string;
   tagline?: string;
   establishedYear: number;
-  type: 'School' | 'College' | 'University';
+  type: string; // one of services/institutionTypes INSTITUTION_TYPES
   address: string;
   website?: string;
   email: string;
   phone: string;
+  academicSession?: string; // e.g. "2025-2026", set when the institution is created
 }
 
 // -----------------------------------------------------------------------------

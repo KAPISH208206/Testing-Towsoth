@@ -21,12 +21,13 @@ export function PYQSection() {
   const [pyqSets, setPyqSets] = useState<PYQSet[]>([]);
   const [viewMode, setViewMode] = useState<ViewMode>('cards');
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
 
   // Load PYQ sets from admin-uploaded content in DB
   useEffect(() => {
-    api.get<{ success: boolean; data: { pyqSets: PYQSet[] } }>('/tests/pyq-sets')
+    api.get<{ success: boolean; data: { pyqSets: PYQSet[] } }>('/student/tests/pyq-sets')
       .then((res) => setPyqSets(res.data.pyqSets || []))
-      .catch(() => setPyqSets([]))
+      .catch(() => { setPyqSets([]); setLoadError(true); })
       .finally(() => setLoading(false));
   }, []);
 
@@ -96,11 +97,21 @@ export function PYQSection() {
         </div>
       </div>
 
+      {loading && (
+        <div className="py-10 text-center text-sm" style={{ color: 'var(--text-tertiary)' }}>Loading previous-year papers…</div>
+      )}
+      {!loading && loadError && (
+        <div role="alert" className="py-10 text-center text-sm" style={{ color: 'var(--text-secondary)' }}>Couldn't load previous-year papers. Please try again later.</div>
+      )}
+      {!loading && !loadError && pyqSets.length === 0 && (
+        <div className="py-10 text-center text-sm" style={{ color: 'var(--text-tertiary)' }}>Your institution hasn't published any previous-year papers yet.</div>
+      )}
+
       {/* List View */}
       {viewMode === 'list' && (
         <div className="space-y-3">
           {pyqSets.map((pyq, idx) => {
-            const progress = (pyq.completed / pyq.questions) * 100;
+            const progress = pyq.questions ? Math.min(100, (pyq.completed / pyq.questions) * 100) : 0;
 
             return (
               <div
@@ -172,7 +183,7 @@ export function PYQSection() {
       {viewMode === 'cards' && (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {pyqSets.map((pyq, idx) => {
-            const progress = (pyq.completed / pyq.questions) * 100;
+            const progress = pyq.questions ? Math.min(100, (pyq.completed / pyq.questions) * 100) : 0;
 
             return (
               <div

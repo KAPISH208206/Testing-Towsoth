@@ -5,6 +5,8 @@ import { FooterBranding } from '../branding/FooterBranding';
 import type { PageKey } from '../../types/navigation';
 import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
+import { useData } from '../../contexts/DataContext';
+import { IssuedCredentialsDialog } from '../modals/IssuedCredentialsDialog';
 
 interface AdminLayoutProps extends PropsWithChildren {
   activePage: PageKey;
@@ -14,6 +16,7 @@ interface AdminLayoutProps extends PropsWithChildren {
 export function AdminLayout({ children, activePage, onNavigate }: AdminLayoutProps) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const { error: dataError, refetch, isLoading } = useData();
 
   return (
     <div className="flex flex-col h-screen w-screen bg-white overflow-hidden">
@@ -65,6 +68,16 @@ export function AdminLayout({ children, activePage, onNavigate }: AdminLayoutPro
         <main className="flex-1 flex flex-col min-h-0 overflow-hidden bg-[#f3f4f6] relative z-10">
           <BackgroundWatermark position="center" opacity={0.05} />
 
+          {/* Data-load problems are shown, never replaced with sample data */}
+          {dataError && !isLoading ? (
+            <div role="alert" className="flex-shrink-0 flex items-center justify-between gap-4 px-6 py-2.5 bg-[#fef2f2] border-b border-[#fecaca] text-[13px] text-[#991b1b] relative z-10">
+              <span>{dataError}</span>
+              <button type="button" onClick={() => { void refetch(); }} className="shrink-0 px-3 py-1 text-[12px] font-medium bg-white border border-[#fecaca] hover:bg-[#fff5f5]">
+                Retry
+              </button>
+            </div>
+          ) : null}
+
           {/* Scrollable page content */}
           <div className="flex-1 overflow-y-auto min-h-0 relative">
             {children}
@@ -74,6 +87,7 @@ export function AdminLayout({ children, activePage, onNavigate }: AdminLayoutPro
           <div className="flex-shrink-0">
             <FooterBranding showCopyright showTagline={false} showLogo />
           </div>
+          <IssuedCredentialsDialog />
         </main>
 
       </div>

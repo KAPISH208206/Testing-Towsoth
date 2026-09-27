@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { usePreferences } from '@/contexts/PreferencesContext';
 import { Palette, Sun, Moon, Coffee, FileText, Minimize2 } from 'lucide-react';
 
 type Theme = 'light' | 'dark' | 'warm' | 'mono' | 'dim';
@@ -45,17 +46,19 @@ const themes: ThemeOption[] = [
 
 export function ThemeSwitcher() {
   const [isOpen, setIsOpen] = useState(false);
-  const [currentTheme, setCurrentTheme] = useState<Theme>('light');
+  // The theme is a per-student preference (saved on the server and applied
+  // by PreferencesProvider), shared with the Settings page.
+  const { preferences, updatePreference } = usePreferences();
+  const currentTheme: Theme = preferences.theme;
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  // Load saved theme
+  // Close with Escape
   useEffect(() => {
-    const saved = localStorage.getItem('towsoth_theme') as Theme | null;
-    if (saved) {
-      setCurrentTheme(saved);
-      applyTheme(saved);
-    }
-  }, []);
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setIsOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen]);
 
   // Close dropdown when clicking outside
   useEffect(() => {
@@ -74,14 +77,8 @@ export function ThemeSwitcher() {
     };
   }, [isOpen]);
 
-  const applyTheme = (theme: Theme) => {
-    document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem('towsoth_theme', theme);
-    setCurrentTheme(theme);
-  };
-
   const handleThemeChange = (theme: Theme) => {
-    applyTheme(theme);
+    updatePreference('theme', theme);
     setTimeout(() => setIsOpen(false), 150);
   };
 

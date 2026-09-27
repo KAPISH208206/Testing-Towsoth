@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react';
 import { useData } from '../../contexts/DataContext';
 import { X, Upload, File, AlertCircle } from 'lucide-react';
+import { useEscapeKey } from '../../hooks/useEscapeKey';
 
 interface UploadContentModalProps {
   isOpen: boolean;
@@ -208,6 +209,7 @@ export function UploadContentModal({ isOpen, onClose, onSuccess }: UploadContent
     onClose();
   };
 
+  useEscapeKey(isOpen && !isSubmitting, handleClose);
   if (!isOpen) return null;
 
   // ============================================================================
