@@ -55,8 +55,10 @@ export function useAttendanceManagementData() {
         ? Math.round(((presentCount + lateCount) / totalClasses) * 100)
         : overallAttendance;
 
-      let status: 'Excellent' | 'Good' | 'Warning' | 'Critical' = 'Excellent';
-      if (attendancePercentage < 75) {
+      let status: 'Excellent' | 'Good' | 'Warning' | 'Critical' | 'No data' = 'Excellent';
+      if (attendancePercentage === null) {
+        status = 'No data';
+      } else if (attendancePercentage < 75) {
         status = 'Critical';
       } else if (attendancePercentage < 85) {
         status = 'Warning';
@@ -81,7 +83,7 @@ export function useAttendanceManagementData() {
     if (!studentAttendanceData.length) {
       return {
         totalStudents: 0,
-        avgAttendance: 0,
+        avgAttendance: null as number | null,
         excellent: 0,
         good: 0,
         warning: 0,
@@ -90,9 +92,11 @@ export function useAttendanceManagementData() {
     }
 
     const totalStudents = studentAttendanceData.length;
-    const avgAttendance = Math.round(
-      studentAttendanceData.reduce((sum, student) => sum + student.attendancePercentage, 0) / totalStudents,
-    );
+    // Averaged over students with at least one marked class.
+    const marked = studentAttendanceData.filter((student) => student.attendancePercentage !== null);
+    const avgAttendance = marked.length
+      ? Math.round(marked.reduce((sum, student) => sum + (student.attendancePercentage ?? 0), 0) / marked.length)
+      : null;
 
     return {
       totalStudents,

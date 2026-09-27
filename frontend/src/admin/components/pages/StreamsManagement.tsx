@@ -3,6 +3,7 @@ import { Plus, Edit2, Archive, AlertTriangle, Check } from 'lucide-react';
 import { useData } from '../../contexts/DataContext';
 import { useToast } from '../../contexts/ToastContext';
 import type { Stream } from '../../data/entities';
+import { useEscapeKey } from '../../hooks/useEscapeKey';
 
 export function StreamsManagement() {
   const { streams, batches, students, getBatchesByStream, createStream, updateStreamRecord } = useData();
@@ -54,6 +55,8 @@ export function StreamsManagement() {
     setShowModal(false);
     setEditingStream(null);
   };
+  useEscapeKey(showModal, handleCloseModal);
+  useEscapeKey(deleteWarning !== null, () => setDeleteWarning(null));
 
   const handleSave = async () => {
     if (!formData.name.trim() || !formData.code.trim()) {

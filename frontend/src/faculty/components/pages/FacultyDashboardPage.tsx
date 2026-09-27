@@ -53,18 +53,18 @@ export function FacultyDashboardPage({ onNavigate }: Props) {
           </div>
 
           {pendingGrading.length > 0 && (
-            <div
+            <button
               onClick={() => onNavigate('assessments')}
-              className="mb-6 bg-[#fef3c7] border border-[#fbbf24] p-4 flex items-center gap-3 cursor-pointer hover:bg-[#fde68a] transition-colors"
+              className="w-full text-left mb-6 bg-[#fef3c7] border border-[#fbbf24] p-4 flex items-center gap-3 cursor-pointer hover:bg-[#fde68a] transition-colors"
             >
               <ClipboardCheck className="w-5 h-5 text-[#92400e] flex-shrink-0" />
               <div>
                 <p className="text-[13px] text-[#92400e] font-medium">
                   {pendingGrading.length} assessment{pendingGrading.length !== 1 ? 's' : ''} awaiting grading
                 </p>
-                <p className="text-[11px] text-[#92400e]">Click to review submissions</p>
+                <p className="text-[11px] text-[#92400e]">Open Assessments &amp; Grading to enter marks</p>
               </div>
-            </div>
+            </button>
           )}
 
           {subjects.length === 0 && (

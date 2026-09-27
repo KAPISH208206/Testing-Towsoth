@@ -6,6 +6,7 @@ import { useToast } from '../../contexts/ToastContext';
 import { JoiningLinkDisplay } from './JoiningLinkDisplay';
 import { StudentJoiningData, validateEmail, type JoiningLinkData } from '../../utils/joiningLinkUtils';
 import { createJoiningLink, sendJoiningLinkEmail, type CreateJoiningLinkPayload } from '../../services/joiningLinkService';
+import { useEscapeKey } from '../../hooks/useEscapeKey';
 
 interface AddStudentWithJoiningLinkProps {
   isOpen: boolean;
@@ -40,6 +41,7 @@ export function AddStudentWithJoiningLink({ isOpen, onClose, onSuccess }: AddStu
   const [isGenerating, setIsGenerating] = useState(false);
   
   // Don't render if not open (AFTER all hooks)
+  useEscapeKey(isOpen, onClose);
   if (!isOpen) return null;
   
   // Handle input changes
@@ -260,7 +262,7 @@ export function AddStudentWithJoiningLink({ isOpen, onClose, onSuccess }: AddStu
                   <option value="">Select Stream</option>
                   {streams.map(stream => (
                     <option key={stream.id} value={stream.id}>
-                      {stream.name} ({stream.shortCode})
+                      {stream.name} ({stream.code})
                     </option>
                   ))}
                 </select>

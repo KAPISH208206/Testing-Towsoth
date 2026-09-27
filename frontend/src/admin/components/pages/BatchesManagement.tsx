@@ -3,9 +3,14 @@ import { Plus, Edit2, Archive, AlertTriangle, Check, Users } from 'lucide-react'
 import { useData } from '../../contexts/DataContext';
 import { useToast } from '../../contexts/ToastContext';
 import type { Batch } from '../../data/entities';
+import { currentAcademicYear } from '../../utils/calculations';
+import { useEscapeKey } from '../../hooks/useEscapeKey';
 
 export function BatchesManagement() {
-  const { streams, batches, subjects, students, getStreamById, createBatch, updateBatchRecord } = useData();
+  const { streams, batches, subjects, students, getStreamById, createBatch, updateBatchRecord, institution } = useData();
+  // New batches default to the institution's session (or the year in progress).
+  const defaultYear = institution.academicSession || currentAcademicYear();
+  const defaultStart = Number(defaultYear.slice(0, 4)) || new Date().getFullYear();
   const { success, error } = useToast();
 
   const [showModal, setShowModal] = useState(false);
@@ -18,9 +23,9 @@ export function BatchesManagement() {
   const [formData, setFormData] = useState({
     streamId: '',
     name: '',
-    academicYear: '2024-2025',
-    startYear: 2024,
-    endYear: 2028,
+    academicYear: defaultYear,
+    startYear: defaultStart,
+    endYear: defaultStart + 4,
     section: 'A',
     capacity: 60,
     status: 'Active' as 'Active' | 'Completed' | 'Archived',
@@ -51,9 +56,9 @@ export function BatchesManagement() {
       setFormData({
         streamId: '',
         name: '',
-        academicYear: '2024-2025',
-        startYear: 2024,
-        endYear: 2028,
+        academicYear: defaultYear,
+        startYear: defaultStart,
+        endYear: defaultStart + 4,
         section: 'A',
         capacity: 60,
         status: 'Active',
@@ -66,6 +71,8 @@ export function BatchesManagement() {
     setShowModal(false);
     setEditingBatch(null);
   };
+  useEscapeKey(showModal, handleCloseModal);
+  useEscapeKey(deleteWarning !== null, () => setDeleteWarning(null));
 
   const handleSave = async () => {
     if (!formData.streamId || !formData.name.trim()) {

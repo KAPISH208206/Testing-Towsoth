@@ -34,6 +34,9 @@ const contentSchema = new mongoose.Schema(
     // Which student this is for (null = shared for all students in batch)
     studentId: { type: mongoose.Schema.Types.ObjectId, ref: "Student", default: null, index: true },
     batchId: { type: String, default: null },
+    // Owning institution — admins only see/modify their own institution's
+    // content and students only receive their own institution's content.
+    institutionId: { type: String, default: null, index: true },
     isActive: { type: Boolean, default: true },
     sortOrder: { type: Number, default: 0 },
   },

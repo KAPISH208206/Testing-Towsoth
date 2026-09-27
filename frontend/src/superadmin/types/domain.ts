@@ -1,3 +1,5 @@
+import type { InstitutionType } from "../../services/institutionTypes";
+
 export type InstitutionStatus = "active" | "suspended" | "archived";
 
 export interface InstitutionBranding {
@@ -29,7 +31,7 @@ export interface Institution {
 
 export interface NewInstitutionData {
   name: string;
-  type: "school" | "college" | "university";
+  type?: InstitutionType;
   country: string;
   timezone: string;
   academicSession: string;
@@ -53,7 +55,7 @@ export interface User {
   institutionId: string | null;
   role: string;
   status: UserStatus;
-  lastLogin: string;
+  lastLogin: string | null;
   activityLevel: UserActivityLevel;
   createdDate: string;
 }
@@ -90,4 +92,4 @@ export interface ToastNotification {
   duration?: number;
 }
 
-export type AppEnvironment = "production" | "staging";
+export type AppEnvironment = "production" | "development";

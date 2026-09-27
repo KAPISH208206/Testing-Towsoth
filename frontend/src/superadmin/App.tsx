@@ -3,6 +3,7 @@ import { AppProvider } from "./contexts/AppContext";
 import { SectionErrorBoundary } from "./components/SectionErrorBoundary";
 import { ToastContainer } from "./components/Toast";
 import { TopBar } from "./components/TopBar";
+import { IssuedCredentialsDialog } from "./components/IssuedCredentialsDialog";
 import { Sidebar } from "./components/Sidebar";
 import { SECTION_COMPONENTS } from "./navigation/sectionComponents";
 import type { AppSectionId } from "./types/navigation";
@@ -30,7 +31,7 @@ function AppContent() {
 
   return (
     <div className="size-full flex flex-col bg-[#f5f6f8]">
-      <TopBar systemStatus="operational" />
+      <TopBar onNavigate={setActiveSection} />
       <div className="flex-1 flex overflow-hidden">
         <Sidebar activeSection={activeSection} onSectionChange={setActiveSection} />
         <SectionErrorBoundary key={activeSection} sectionName={SECTION_LABELS[activeSection]}>
@@ -46,6 +47,7 @@ function AppContent() {
         </SectionErrorBoundary>
       </div>
       <ToastContainer />
+      <IssuedCredentialsDialog />
     </div>
   );
 }

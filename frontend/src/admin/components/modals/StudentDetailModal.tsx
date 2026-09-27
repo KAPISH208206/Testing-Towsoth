@@ -1,5 +1,7 @@
 import { X, User, Mail, GraduationCap, TrendingUp, TrendingDown } from 'lucide-react';
 import { useData } from '../../contexts/DataContext';
+import { formatMetric } from '../../utils/calculations';
+import { useEscapeKey } from '../../hooks/useEscapeKey';
 
 interface StudentDetailModalProps {
   isOpen: boolean;
@@ -18,6 +20,7 @@ export function StudentDetailModal({ isOpen, onClose, studentId }: StudentDetail
     getStudentTrend,
   } = useData();
 
+  useEscapeKey(isOpen, onClose);
   if (!isOpen) return null;
 
   const student = getStudentById(studentId);
@@ -100,12 +103,12 @@ export function StudentDetailModal({ isOpen, onClose, studentId }: StudentDetail
             <div className="border-t border-[#e5e7eb] pt-5 grid grid-cols-3 gap-3">
               <div className="border border-[#e5e7eb] p-3 text-center">
                 <p className="text-[11px] text-[#6b7280] mb-1">Attendance</p>
-                <p className="text-[18px] text-[#111827]">{attendance.toFixed(1)}%</p>
+                <p className="text-[18px] text-[#111827]">{formatMetric(attendance, 1, '%')}</p>
               </div>
               <div className="border border-[#e5e7eb] p-3 text-center">
                 <p className="text-[11px] text-[#6b7280] mb-1">GPA</p>
                 <p className="text-[18px] text-[#111827] flex items-center justify-center gap-1">
-                  {gpa.toFixed(1)}
+                  {formatMetric(gpa)}
                   {trend === 'up' && <TrendingUp className="w-3.5 h-3.5 text-[#059669]" />}
                   {trend === 'down' && <TrendingDown className="w-3.5 h-3.5 text-[#dc2626]" />}
                 </p>

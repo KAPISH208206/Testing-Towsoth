@@ -170,7 +170,7 @@ export function ContentManagement() {
                   </td>
                   <td className="px-5 py-4 align-middle">
                     <div className="flex items-center justify-center gap-3">
-                      {item.url && (
+                      {item.url && /^https?:\/\//i.test(item.url) && (
                         <a
                           href={item.url}
                           target="_blank"

@@ -4,6 +4,8 @@ import type { AuthSession } from "./auth";
 interface SessionContextValue {
   session: AuthSession;
   logout: () => void;
+  /** Stores a new access token (e.g. after a password change). */
+  updateAccessToken: (token: string) => void;
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null);
@@ -11,14 +13,11 @@ const SessionContext = createContext<SessionContextValue | null>(null);
 export function SessionProvider({
   session,
   logout,
+  updateAccessToken,
   children,
-}: {
-  session: AuthSession;
-  logout: () => void;
-  children: ReactNode;
-}) {
+}: SessionContextValue & { children: ReactNode }) {
   return (
-    <SessionContext.Provider value={{ session, logout }}>
+    <SessionContext.Provider value={{ session, logout, updateAccessToken }}>
       {children}
     </SessionContext.Provider>
   );

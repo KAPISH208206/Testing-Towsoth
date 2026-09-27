@@ -60,7 +60,7 @@ interface FacultyDataContextType {
 
   submitMarks: (assessmentId: string, marks: { studentId: string; marksObtained: number; feedback?: string }[]) => Promise<void>;
   createAssessment: (input: { subjectId: string; batchId: string; name: string; type: string; totalMarks: number; weightage?: number; date: string }) => Promise<void>;
-  getAttendance: (batchId: string, date: string) => Promise<{ studentId: string; name: string; rollNo: string; status: string | null }[]>;
+  getAttendance: (batchId: string, subjectId: string, date: string) => Promise<{ studentId: string; name: string; rollNo: string; status: string | null }[]>;
   markAttendance: (batchId: string, subjectId: string, date: string, records: { studentId: string; status: string }[]) => Promise<void>;
 
   markNotificationRead: (id: string) => Promise<void>;
@@ -122,9 +122,9 @@ export function FacultyDataProvider({ children }: { children: ReactNode }) {
     await loadAll();
   };
 
-  const getAttendance: FacultyDataContextType['getAttendance'] = async (batchId, date) => {
+  const getAttendance: FacultyDataContextType['getAttendance'] = async (batchId, subjectId, date) => {
     const res = await facultyApi.get<{ data: { students: { studentId: string; name: string; rollNo: string; status: string | null }[] } }>(
-      `/me/attendance?batchId=${batchId}&date=${date}`
+      `/me/attendance?batchId=${encodeURIComponent(batchId)}&subjectId=${encodeURIComponent(subjectId)}&date=${encodeURIComponent(date)}`
     );
     return res.data.students;
   };

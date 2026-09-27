@@ -1,10 +1,13 @@
-import { useState } from 'react';
-import { Search, Download, Plus, MoreVertical, GraduationCap, TrendingUp, TrendingDown, Circle, SlidersHorizontal, ChevronDown, Settings } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Search, Download, Plus, MoreVertical, GraduationCap, TrendingUp, TrendingDown, Circle, SlidersHorizontal, ChevronDown, Settings, Link2 } from 'lucide-react';
 import { AddStudentModal } from '../modals/AddStudentModal';
 import { AddStudentWithJoiningLink } from '../students/AddStudentWithJoiningLink';
+import { JoiningLinksDialog } from '../students/JoiningLinksDialog';
 import { useStudentManagementTableData } from '../../hooks/useStudentManagementTableData';
 import { useData } from '../../contexts/DataContext';
 import type { PageKey } from '../../types/navigation';
+import { toCsv } from '../../../services/csv';
+import { formatMetric } from '../../utils/calculations';
 
 interface StudentManagementTableConnectedProps {
   onNavigate?: (page: PageKey) => void;
@@ -45,14 +48,15 @@ export function StudentManagementTableConnected({ onNavigate }: StudentManagemen
   // Modal state
   const [isAddStudentModalOpen, setIsAddStudentModalOpen] = useState(false);
   const [isAddStudentWithLinkOpen, setIsAddStudentWithLinkOpen] = useState(false);
+  const [isJoiningLinksOpen, setIsJoiningLinksOpen] = useState(false);
   const [openRowMenuId, setOpenRowMenuId] = useState<string | null>(null);
 
   // Exports exactly what's currently visible (respects active filters),
   // same pattern as the real CSV export elsewhere in this admin panel.
   const handleExport = () => {
     const headers = ['Roll Number', 'Name', 'Batch', 'Attendance', 'GPA', 'Risk Level', 'Status'];
-    const rows = filteredStudents.map((s) => [s.rollNo, s.name, s.batch, s.attendance, s.gpa, s.riskLevel, s.status]);
-    const csv = [headers, ...rows].map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const rows = filteredStudents.map((s) => [s.rollNo, s.name, s.batchName, s.attendance, s.gpa, s.riskLevel, s.status]);
+    const csv = toCsv([headers, ...rows]);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -64,10 +68,20 @@ export function StudentManagementTableConnected({ onNavigate }: StudentManagemen
     URL.revokeObjectURL(url);
   };
 
-  const handleToggleActive = async (studentId: string, currentStatus: string) => {
+  const handleToggleActive = async (studentId: string, name: string, currentStatus: string) => {
     setOpenRowMenuId(null);
-    await updateStudentRecord(studentId, { status: currentStatus === 'Active' ? 'Inactive' : 'Active' });
+    const deactivating = currentStatus === 'Active';
+    if (deactivating && !window.confirm(`Deactivate ${name}? They will be signed out and can't sign in until reactivated.`)) return;
+    await updateStudentRecord(studentId, { status: deactivating ? 'Inactive' : 'Active' });
   };
+
+  // Close an open row menu with Escape.
+  useEffect(() => {
+    if (!openRowMenuId) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpenRowMenuId(null); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [openRowMenuId]);
 
   const handleDeleteStudent = async (studentId: string, name: string) => {
     setOpenRowMenuId(null);
@@ -105,13 +119,22 @@ export function StudentManagementTableConnected({ onNavigate }: StudentManagemen
               All data computed from central academic structure • Real-time calculations
             </p>
           </div>
-          <button
-            className="px-4 py-2 bg-[#111827] text-white text-[13px] font-normal hover:bg-[#374151] hover:font-semibold transition-all flex items-center gap-2"
-            onClick={() => setIsAddStudentWithLinkOpen(true)}
-          >
-            <Plus className="w-4 h-4" />
-            Add New Student
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              className="px-4 py-2 border border-[#d1d5db] bg-white text-[#374151] text-[13px] hover:bg-[#f9fafb] transition-colors flex items-center gap-2"
+              onClick={() => setIsJoiningLinksOpen(true)}
+            >
+              <Link2 className="w-4 h-4" />
+              Joining Links
+            </button>
+            <button
+              className="px-4 py-2 bg-[#111827] text-white text-[13px] font-normal hover:bg-[#374151] hover:font-semibold transition-all flex items-center gap-2"
+              onClick={() => setIsAddStudentWithLinkOpen(true)}
+            >
+              <Plus className="w-4 h-4" />
+              Add New Student
+            </button>
+          </div>
         </div>
       </div>
 
@@ -428,43 +451,51 @@ export function StudentManagementTableConnected({ onNavigate }: StudentManagemen
                   <td className="px-5 py-4 text-center">
                     <span
                       className={`text-[13px] ${
-                        student.attendance >= 85
+                        student.attendance === null
+                          ? 'text-[#9ca3af]'
+                          : student.attendance >= 85
                           ? 'text-[#059669]'
                           : student.attendance >= 75
                           ? 'text-[#d97706]'
                           : 'text-[#dc2626]'
                       }`}
+                      title={student.attendance === null ? 'No classes marked yet' : undefined}
                     >
-                      {student.attendance.toFixed(1)}%
+                      {formatMetric(student.attendance, 1, '%')}
                     </span>
                   </td>
                   <td className="px-5 py-4 text-center">
                     <span
                       className={`text-[13px] ${
-                        student.gpa >= 8.0
+                        student.gpa === null
+                          ? 'text-[#9ca3af]'
+                          : student.gpa >= 8.0
                           ? 'text-[#059669]'
                           : student.gpa >= 7.0
                           ? 'text-[#d97706]'
                           : 'text-[#dc2626]'
                       }`}
+                      title={student.gpa === null ? 'Nothing graded yet' : undefined}
                     >
-                      {student.gpa.toFixed(1)}
+                      {formatMetric(student.gpa)}
                     </span>
                   </td>
                   {visibleColumns.percentage && (
                     <td className="px-5 py-4 text-center">
                       <span
                         className={`text-[13px] ${
-                          student.percentage >= 90
+                          student.percentage === null
+                            ? 'text-[#9ca3af]'
+                            : student.percentage >= 90
                             ? 'text-[#059669]'
                             : student.percentage >= 75
                             ? 'text-[#2563eb]'
-                            : student.percentage >= 60
+                            : student.percentage !== null && student.percentage >= 60
                             ? 'text-[#d97706]'
                             : 'text-[#dc2626]'
                         }`}
                       >
-                        {student.percentage.toFixed(1)}%
+                        {formatMetric(student.percentage, 1, '%')}
                       </span>
                     </td>
                   )}
@@ -539,6 +570,8 @@ export function StudentManagementTableConnected({ onNavigate }: StudentManagemen
                   <td className="px-5 py-4 text-center relative">
                     <button
                       onClick={() => setOpenRowMenuId(openRowMenuId === student.id ? null : student.id)}
+                      aria-label={`Actions for ${student.name}`}
+                      aria-expanded={openRowMenuId === student.id}
                       className="text-[#6b7280] hover:text-[#111827]"
                     >
                       <MoreVertical className="w-4 h-4" />
@@ -548,7 +581,7 @@ export function StudentManagementTableConnected({ onNavigate }: StudentManagemen
                         <div className="fixed inset-0 z-10" onClick={() => setOpenRowMenuId(null)} />
                         <div className="absolute right-5 top-full mt-1 w-44 bg-white border border-[#d1d5db] shadow-lg z-20 text-left">
                           <button
-                            onClick={() => handleToggleActive(student.id, student.status)}
+                            onClick={() => handleToggleActive(student.id, student.name, student.status)}
                             className="w-full px-3 py-2 text-[12px] text-[#374151] hover:bg-[#f9fafb] text-left"
                           >
                             {student.status === 'Active' ? 'Deactivate' : 'Activate'}
@@ -575,6 +608,7 @@ export function StudentManagementTableConnected({ onNavigate }: StudentManagemen
         isOpen={isAddStudentModalOpen}
         onClose={() => setIsAddStudentModalOpen(false)}
       />
+      <JoiningLinksDialog open={isJoiningLinksOpen} onClose={() => setIsJoiningLinksOpen(false)} />
       <AddStudentWithJoiningLink
         isOpen={isAddStudentWithLinkOpen}
         onClose={() => setIsAddStudentWithLinkOpen(false)}

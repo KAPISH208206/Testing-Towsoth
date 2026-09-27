@@ -141,8 +141,8 @@ export function TimetableDrawer({ onClose, onSelectSlot, currentTaskTime }: Time
                       )}
                     </div>
                     <div className="text-xs text-slate-700">
-                      {slot.title}
-                      {slot.subject && ` – ${slot.subject}`}
+                      {slot.topic || slot.subject || "Scheduled"}
+                      {slot.topic && slot.subject && ` – ${slot.subject}`}
                     </div>
                   </div>
                 </div>

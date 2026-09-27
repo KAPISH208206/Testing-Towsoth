@@ -5,6 +5,7 @@ import { getLabel } from '@/utils/languageMessages';
 export function SettingsPage() {
   const {
     preferences,
+    saveError,
     updatePreference,
     updateNotification,
     getAIProactivityLevel,
@@ -24,6 +25,12 @@ export function SettingsPage() {
             Control how the system speaks, behaves, and adapts to you
           </p>
         </div>
+
+        {saveError && (
+          <div role="alert" className="p-3 border-l-4 border-red-600 bg-red-50 text-xs font-semibold text-red-900">
+            Your last change couldn't be saved ({saveError}). It has been undone — please try again.
+          </div>
+        )}
 
         {/* Focus Mode */}
         <section className="bg-white border-2 border-slate-200 p-6">
@@ -63,7 +70,7 @@ export function SettingsPage() {
               <ul className="text-xs text-purple-800 space-y-1">
                 <li>• Leaderboard & rank hidden</li>
                 <li>• Achievement toasts disabled</li>
-                <li>• Only test reminders allowed</li>
+                <li>• Only exam and attendance alerts are sent</li>
                 <li>• Non-essential sections soft-locked</li>
               </ul>
             </div>
@@ -263,7 +270,7 @@ export function SettingsPage() {
           {preferences.focusMode && (
             <div className="bg-purple-50 border-l-4 border-purple-600 p-4 mb-4">
               <div className="text-xs text-purple-900 font-semibold">
-                Focus Mode is active - only Test Reminders are allowed
+                Focus Mode is on — only exam and attendance alerts are sent
               </div>
             </div>
           )}
@@ -271,30 +278,25 @@ export function SettingsPage() {
           <div className="space-y-3">
             {[
               {
-                key: 'testReminders' as const,
-                label: getLabel('notif_test_reminders', preferences.language),
+                key: 'assessments' as const,
+                label: 'New assessments & exams',
                 desc: 'Exam & quiz alerts',
                 critical: true,
               },
               {
-                key: 'dailyStudy' as const,
-                label: getLabel('notif_daily_study', preferences.language),
-                desc: 'Study nudges',
+                key: 'marks' as const,
+                label: 'Marks published',
+                desc: 'When a teacher grades your work',
               },
               {
-                key: 'achievements' as const,
-                label: getLabel('notif_achievements', preferences.language),
-                desc: 'Badges & milestones',
+                key: 'attendance' as const,
+                label: 'Attendance alerts',
+                desc: 'When your attendance in a subject falls below the minimum',
               },
               {
-                key: 'rankChanges' as const,
-                label: getLabel('notif_rank_changes', preferences.language),
-                desc: 'Leaderboard movement',
-              },
-              {
-                key: 'aiInsights' as const,
-                label: getLabel('notif_ai_insights', preferences.language),
-                desc: 'AI-only recommendations',
+                key: 'messages' as const,
+                label: 'Messages from teachers',
+                desc: 'When a teacher messages you',
               },
             ].map((notif) => (
               <div
@@ -303,7 +305,7 @@ export function SettingsPage() {
                   preferences.notifications[notif.key]
                     ? 'border-slate-300 bg-white'
                     : 'border-slate-200 bg-slate-50'
-                } ${preferences.focusMode && notif.key !== 'testReminders' ? 'opacity-50' : ''}`}
+                } ${preferences.focusMode && notif.key !== 'assessments' && notif.key !== 'attendance' ? 'opacity-50' : ''}`}
               >
                 <div className="flex-1">
                   <div className="flex items-center gap-2">
@@ -324,12 +326,12 @@ export function SettingsPage() {
                   onClick={() =>
                     updateNotification(notif.key, !preferences.notifications[notif.key])
                   }
-                  disabled={preferences.focusMode && notif.key !== 'testReminders'}
+                  disabled={preferences.focusMode && notif.key !== 'assessments' && notif.key !== 'attendance'}
                   className={`px-4 py-2 text-xs font-bold transition-colors ${
                     preferences.notifications[notif.key]
                       ? 'bg-slate-900 text-white'
                       : 'bg-slate-200 text-slate-700'
-                  } ${preferences.focusMode && notif.key !== 'testReminders' ? 'cursor-not-allowed' : ''}`}
+                  } ${preferences.focusMode && notif.key !== 'assessments' && notif.key !== 'attendance' ? 'cursor-not-allowed' : ''}`}
                 >
                   {preferences.notifications[notif.key] ? 'ON' : 'OFF'}
                 </button>
@@ -386,7 +388,7 @@ export function SettingsPage() {
         <div className="bg-slate-100 border-l-4 border-slate-600 p-6">
           <div className="text-xs text-slate-700 leading-relaxed space-y-2">
             <div>
-              <strong>Persistence:</strong> All preferences are saved instantly and persist across sessions.
+              <strong>Saved to your account:</strong> changes are saved automatically and follow you on any device you sign in on.
             </div>
             <div>
               <strong>Conflict Resolution:</strong> Focus Mode overrides notification settings (except Test Reminders).

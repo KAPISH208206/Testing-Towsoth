@@ -13,7 +13,7 @@ const { Project, ResearchPaper, Patent, InnovationParticipation } = require("../
 const { FacultyRating, StaffPerformance } = require("../models/EvaluationModels");
 const { TimeSlot, TimetableEntry } = require("../models/TimetableModels");
 const AuditLog = require("../models/AuditLog");
-const { sendSuccess, sendError } = require("../utils/apiResponse");
+const { sendSuccess, sendError, sendServerError } = require("../utils/apiResponse");
 const { institutionFilter } = require("../utils/institutionScope");
 
 /**
@@ -33,6 +33,9 @@ const toId = (doc) => {
   obj.id = obj._id.toString();
   delete obj._id;
   delete obj.__v;
+  // Student/Faculty accounts store isActive; the admin UI reads status.
+  if (typeof obj.isActive === "boolean" && obj.status === undefined) obj.status = obj.isActive && !obj.platformSuspended ? "Active" : "Inactive";
+  delete obj.platformSuspended; // platform-side state is never shown to institutions
   return obj;
 };
 
@@ -42,7 +45,7 @@ const getAll = (Model, label) => async (req, res) => {
     const docs = await Model.find(institutionFilter(req));
     return sendSuccess(res, 200, `${label} retrieved`, { [label]: docs.map(toId) });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -60,20 +63,57 @@ const getAttendanceRecords = async (req, res) => {
     const docs = await AttendanceRecord.find(filter);
     return sendSuccess(res, 200, "attendanceRecords retrieved", { attendanceRecords: docs.map(toId) });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
+// Collections without their own institutionId are scoped through the
+// records they hang off: assessments via the institution's batches, marks
+// via those assessments, research records via the institution's students.
+// This covers existing documents without any data migration.
+const scopedBy = (resolveFilter, Model, label) => async (req, res) => {
+  try {
+    const filter = req.userRole === "super_admin" ? {} : await resolveFilter(req);
+    const docs = await Model.find(filter);
+    return sendSuccess(res, 200, `${label} retrieved`, { [label]: docs.map(toId) });
+  } catch (err) {
+    return sendServerError(res, err);
+  }
+};
+const institutionBatchIds = async (req) => (await Batch.find(institutionFilter(req)).distinct("_id")).map(String);
+const institutionStudentIds = async (req) => (await Student.find(institutionFilter(req)).distinct("_id")).map(String);
+const institutionAssessmentIds = async (req) =>
+  (await Assessment.find({ batchId: { $in: await institutionBatchIds(req) } }).distinct("_id")).map(String);
+const byBatch = async (req) => ({ batchId: { $in: await institutionBatchIds(req) } });
+const byAssessment = async (req) => ({ assessmentId: { $in: await institutionAssessmentIds(req) } });
+const byStudent = async (req) => ({ studentId: { $in: await institutionStudentIds(req) } });
+
 // ── Institution (singular, not an array) ────────────────────
+const INSTITUTION_PROFILE_FIELDS = [
+  "id", "name", "tagline", "establishedYear", "type", "address", "website", "email", "phone", "logo",
+  "branding", "country", "timezone", "academicSession", "plan", "featuresEnabled", "status", "autoStructureEnabled",
+];
+
 const getInstitution = async (req, res) => {
   try {
-    const institution = req.user?.institutionId
-      ? await Institution.findById(req.user.institutionId)
-      : await Institution.findOne();
+    if (!req.user?.institutionId) {
+      // An admin not bound to any institution (the legacy bootstrap
+      // account) gets a minimal profile of their own — never another
+      // tenant's institution record.
+      return sendSuccess(res, 200, "Institution retrieved", {
+        institution: { id: null, name: req.user?.institutionName || "Towsoth Edu", type: "Other", status: "active", branding: {} },
+      });
+    }
+    const institution = await Institution.findById(req.user.institutionId);
     if (!institution) return sendError(res, 404, "Institution profile not set up yet.");
-    return sendSuccess(res, 200, "Institution retrieved", { institution: toId(institution) });
+    // Only the institution's own profile — never the platform-side audit
+    // trail (who at the platform changed it, and when).
+    const obj = toId(institution);
+    const profile = {};
+    for (const key of INSTITUTION_PROFILE_FIELDS) if (obj[key] !== undefined) profile[key] = obj[key];
+    return sendSuccess(res, 200, "Institution retrieved", { institution: profile });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -87,7 +127,16 @@ const getInstitution = async (req, res) => {
 const getRecentActivity = async (req, res) => {
   try {
     const { limit = 20 } = req.query;
-    const docs = await AuditLog.find(institutionFilter(req))
+    // Institution admins see their own institution's activity only — never
+    // Super Admin actions (which are platform-level and carry no
+    // institutionId). An admin not bound to an institution sees only
+    // their own actions.
+    const filter = req.userRole === "super_admin"
+      ? {}
+      : req.user?.institutionId
+        ? { institutionId: String(req.user.institutionId), actorRole: { $ne: "super_admin" } }
+        : { actorId: String(req.user?._id), actorRole: { $ne: "super_admin" } };
+    const docs = await AuditLog.find(filter)
       .sort({ createdAt: -1 })
       .limit(Math.min(parseInt(limit, 10) || 20, 100));
 
@@ -104,7 +153,7 @@ const getRecentActivity = async (req, res) => {
 
     return sendSuccess(res, 200, "Recent activity retrieved", { activity });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -119,21 +168,13 @@ module.exports = {
   getStaff: getAll(Staff, "staff"),
   getSubjectAssignments: getAll(SubjectAssignment, "subjectAssignments"),
   getAttendanceRecords,
-  // NOTE: Assessment/AssessmentMark/Project/ResearchPaper/Patent/
-  // InnovationParticipation/FacultyRating/StaffPerformance/TimeSlot/
-  // TimetableEntry have no institutionId and no creation flow anywhere
-  // in the codebase yet (confirmed empty in practice — grepped for
-  // `.create(`/`insertMany` against every one of these models, found
-  // none). Left unscoped rather than guessing at a scoping strategy for
-  // features that don't exist yet — add institutionId (same pattern as
-  // Stream/Batch/Staff above) and a filter here when any of these get a
-  // real creation flow built.
-  getAssessments: getAll(Assessment, "assessments"),
-  getAssessmentMarks: getAll(AssessmentMark, "assessmentMarks"),
-  getProjects: getAll(Project, "projects"),
-  getResearchPapers: getAll(ResearchPaper, "researchPapers"),
-  getPatents: getAll(Patent, "patents"),
-  getInnovationParticipations: getAll(InnovationParticipation, "innovationParticipations"),
+  getAssessments: scopedBy(byBatch, Assessment, "assessments"),
+  getAssessmentMarks: scopedBy(byAssessment, AssessmentMark, "assessmentMarks"),
+  getProjects: scopedBy(byStudent, Project, "projects"),
+  getResearchPapers: scopedBy(byStudent, ResearchPaper, "researchPapers"),
+  getPatents: scopedBy(byStudent, Patent, "patents"),
+  getInnovationParticipations: scopedBy(byStudent, InnovationParticipation, "innovationParticipations"),
+  // These four carry their own institutionId.
   getFacultyRatings: getAll(FacultyRating, "facultyRatings"),
   getStaffPerformanceRecords: getAll(StaffPerformance, "staffPerformanceRecords"),
   getTimeSlots: getAll(TimeSlot, "timeSlots"),

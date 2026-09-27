@@ -1,5 +1,7 @@
 import { UsersView } from "../components/UsersView";
 import { useUsersManagement } from "../hooks/useUsersManagement";
+import { roleLabel } from "../types";
+import { toCsv } from "../../../../services/csv";
 
 export function UsersContainer() {
   const {
@@ -13,8 +15,25 @@ export function UsersContainer() {
     setSearchTerm,
     setStatusFilter,
     setRoleFilter,
+    setInstitutionFilter,
+    institutionOptions,
+    suspendUser,
+    activateUser,
+    forceLogout,
+    resetUserPassword,
     reloadUsers,
   } = useUsersManagement();
+
+  const exportUsers = () => {
+    const rows = filteredUsers.map((u) => [u.name, u.email, roleLabel(u.role), u.institution, u.status, u.lastLogin ?? "", u.createdDate]);
+    const blob = new Blob([toCsv([["Name", "Email", "Role", "Institution", "Status", "Last login", "Created"], ...rows])], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `users-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
 
   if (isLoading) {
     return (
@@ -47,10 +66,17 @@ export function UsersContainer() {
       selectedUser={selectedUser}
       filters={filters}
       stats={stats}
+      institutionOptions={institutionOptions}
       onSelectUser={setSelectedUser}
       onSearchChange={setSearchTerm}
       onStatusFilterChange={setStatusFilter}
       onRoleFilterChange={setRoleFilter}
+      onInstitutionFilterChange={setInstitutionFilter}
+      onExport={exportUsers}
+      onSuspend={suspendUser}
+      onActivate={activateUser}
+      onForceLogout={forceLogout}
+      onResetPassword={resetUserPassword}
     />
   );
 }

@@ -1,6 +1,8 @@
 import { Terminal, AlertCircle, Info, CheckCircle2, XCircle, Search, RefreshCw, Download, Calendar } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { superAdminApi } from "../services/apiClient";
+import { toCsv } from "../../services/csv";
+import { useEscapeKey } from "../hooks/useEscapeKey";
 
 interface AuditLogEntry {
   id: string;
@@ -33,6 +35,7 @@ export function SystemLogs() {
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [selectedLog, setSelectedLog] = useState<AuditLogEntry | null>(null);
+  useEscapeKey(selectedLog !== null, () => setSelectedLog(null));
   const [autoRefresh, setAutoRefresh] = useState(false);
 
   const fetchLogs = async () => {
@@ -100,7 +103,7 @@ export function SystemLogs() {
   const handleExport = () => {
     const headers = ["Timestamp", "Role", "User", "Action", "Resource", "Status", "IP Address", "Details"];
     const rows = filteredLogs.map((l) => [l.timestamp, l.role, l.user, l.action, l.resource, l.status, l.ipAddress, l.details]);
-    const csv = [headers, ...rows].map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
+    const csv = toCsv([headers, ...rows]);
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");

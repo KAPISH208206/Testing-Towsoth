@@ -1,1 +1,1 @@
-import { useSession } from '@auth/SessionContext';
+export { MessagesPage } from "@/components/pages/MessagesPage";

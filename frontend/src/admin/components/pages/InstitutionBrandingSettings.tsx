@@ -1,12 +1,8 @@
 import { useState, useRef } from 'react';
-import { useInstitutionBranding } from '../../contexts/InstitutionBrandingEngine';
+import { useInstitutionBranding, type ValidationResult } from '../../contexts/InstitutionBrandingEngine';
 import {
-  Palette,
-  Upload,
-  X,
   AlertTriangle,
   RotateCcw,
-  Save,
   Building2,
   Image as ImageIcon,
   ChevronDown,
@@ -35,7 +31,7 @@ export function InstitutionBrandingSettings() {
     tagline: activeBranding.tagline || '',
   });
 
-  const [validation, setValidation] = useState({ valid: true, warnings: [], errors: [] });
+  const [validation, setValidation] = useState<ValidationResult>({ valid: true, warnings: [], errors: [] });
   const [isSaving, setIsSaving] = useState(false);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -177,7 +173,7 @@ export function InstitutionBrandingSettings() {
                 value={formData.displayName}
                 onChange={(e) => handleInputChange('displayName', e.target.value)}
                 className="w-full px-4 py-2.5 border border-[#d1d5db] text-[13px] focus:outline-none focus:ring-1 focus:ring-[#3b82f6] focus:border-[#3b82f6] transition-all"
-                placeholder="e.g., St. Xavier's College"
+                placeholder="e.g., your institution's full name"
                 maxLength={100}
               />
               <p className="text-[11px] text-[#9ca3af] mt-1.5">
@@ -346,13 +342,13 @@ export function InstitutionBrandingSettings() {
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/png,image/svg+xml,image/jpeg"
+              accept="image/png,image/jpeg,image/webp"
               onChange={handleLogoUpload}
               className="hidden"
             />
           </div>
           <p className="text-[11px] text-[#9ca3af] mt-3">
-            PNG, SVG, or JPEG • Max 2MB • Falls back to initials if not provided
+            PNG, JPEG, or WebP • Max 500 KB • Falls back to initials if not provided
           </p>
         </div>
 

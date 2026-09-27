@@ -64,7 +64,7 @@ export function useTimetableManagementData() {
       return [];
     }
 
-    const workloadMap = new Map<string, { faculty: ReturnType<typeof data.getFacultyById>; hours: number; subjects: Set<string> }>();
+    const workloadMap = new Map<string, { faculty: NonNullable<ReturnType<typeof data.getFacultyById>>; hours: number; subjects: Set<string> }>();
 
     timetableEntries.forEach((entry) => {
       const faculty = data.getFacultyById(entry.facultyId);
@@ -103,7 +103,7 @@ export function useTimetableManagementData() {
       return [];
     }
 
-    const distributionMap = new Map<string, { subject: ReturnType<typeof data.getSubjectById>; periods: number }>();
+    const distributionMap = new Map<string, { subject: NonNullable<ReturnType<typeof data.getSubjectById>>; periods: number }>();
 
     timetableEntries.forEach((entry) => {
       const subject = data.getSubjectById(entry.subjectId);

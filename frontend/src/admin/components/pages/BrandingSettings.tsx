@@ -6,7 +6,6 @@ import { InstitutionBadge } from '../branding/InstitutionBadge';
 
 export function BrandingSettings() {
   const { 
-    state, 
     updateBranding, 
     resetBranding, 
     applyPreview, 
@@ -263,13 +262,13 @@ export function BrandingSettings() {
                   {formData.logoUrl ? 'Replace Logo' : 'Upload Logo'}
                   <input 
                     type="file" 
-                    accept="image/*" 
+                    accept="image/png,image/jpeg,image/webp" 
                     className="hidden"
                     onChange={handleLogoUpload}
                   />
                 </label>
                 <p className="text-[11px] text-[#9ca3af] mt-2">
-                  Recommended: PNG or SVG, max 2MB, square aspect ratio
+                  PNG, JPEG, or WebP, max 500 KB, square aspect ratio
                 </p>
               </div>
             </div>
@@ -298,7 +297,7 @@ export function BrandingSettings() {
                   value={formData.displayName}
                   onChange={(e) => handleChange('displayName', e.target.value)}
                   className="w-full px-4 py-2.5 border border-[#d1d5db] text-[13px] focus:outline-none focus:ring-1 focus:ring-[var(--brand-primary)] focus:border-[var(--brand-primary)] transition-all"
-                  placeholder="e.g., ABC University"
+                  placeholder="e.g., your institution's full name"
                 />
               </div>
 

@@ -1,60 +1,78 @@
 import { studentApi as api } from "./apiClient";
+import type { CatalogId } from "../data/careerCatalogs";
 
 interface ApiResponse<T> { success: boolean; data: T; }
 
+/** A subject result a fit was based on. */
+export interface FitEvidence {
+  subject: string;
+  score: number;
+  /** Faculty grades, the student's own practice tests, or their overall result. */
+  source: "grades" | "practice" | "overall";
+}
+
+/**
+ * The student's own signals next to one path's subject match. Each value is
+ * a percentage, or null where there's no data yet (never a stand-in).
+ */
 export interface CareerSkillMatch {
-  mathReasoning: number;
-  analyticalDepth: number;
-  memoryRetention: number;
-  consistency: number;
-  focusStamina: number;
-  applicationSpeed: number;
+  relevantSubjects: number | null;
+  overallResults: number | null;
+  testScores: number | null;
+  attendance: number | null;
+  taskCompletion: number | null;
 }
 
 export interface CareerFit {
   careerId: string;
   matchPercentage: number;
+  /** Share of the path's evidence the student has results for (%). */
+  coverage: number;
+  basedOn: FitEvidence[];
   skillMatch: CareerSkillMatch;
 }
 
 export interface CareerScoreAnalysis {
-  overallPerformance: number;
-  physicsStrength: number;
-  chemistryStrength: number;
-  mathsStrength: number;
-  improvingSubjectsPct: number;
+  overallPerformance: number | null;
+  testAverage: number | null;
+  subjectStrengths: FitEvidence[];
+  improvingSubjectsPct: number | null;
 }
 
 export interface CareerDisciplineSignals {
-  taskCompletionRate: number;
-  testParticipation: number;
+  taskCompletionRate: number | null;
+  testParticipation: number | null;
+  attendance: number | null;
 }
 
-// Real replacement for FutureIntelligencePage's hardcoded per-career
-// match percentages/skill breakdowns — computed server-side from the
-// student's actual subject mastery and recent test scores.
-export async function getCareerFit(): Promise<{
+export interface CareerFitResponse {
+  catalog: CatalogId;
+  /** Only paths with enough real evidence — the rest have no fit yet. */
   fits: CareerFit[];
   hasData: boolean;
   scoreAnalysis?: CareerScoreAnalysis;
   disciplineSignals?: CareerDisciplineSignals;
-}> {
-  const res = await api.get<
-    ApiResponse<{
-      fits: CareerFit[];
-      hasData: boolean;
-      scoreAnalysis?: CareerScoreAnalysis;
-      disciplineSignals?: CareerDisciplineSignals;
-    }>
-  >("/career/fit");
+}
+
+// How well each path in the institution's catalogue fits the student,
+// computed server-side from their real results.
+export async function getCareerFit(): Promise<CareerFitResponse> {
+  const res = await api.get<ApiResponse<CareerFitResponse>>("/career/fit");
   return res.data;
 }
 
-// Real, on-demand AI-generated insight for one career path — replaces
-// the hardcoded "aiInsight" sentence that was identical for every
-// student. Uses the same Anthropic integration already powering
-// Faculty's AI Assistant.
-export async function getCareerInsight(careerId: string, careerTitle: string): Promise<string> {
-  const res = await api.post<ApiResponse<{ insight: string }>>("/career/insight", { careerId, careerTitle });
+// One AI-written sentence for one path, generated only on request (paid,
+// rate-limited).
+export async function getCareerInsight(careerId: string): Promise<string> {
+  const res = await api.post<ApiResponse<{ insight: string }>>("/career/insight", { careerId });
   return res.data.insight;
 }
+
+/** Readable name for a skill-match key ("taskCompletion" → "Task completion"). */
+export const SKILL_LABELS: Record<keyof CareerSkillMatch, string> = {
+  relevantSubjects: "Relevant subjects",
+  overallResults: "Overall results",
+  testScores: "Test scores",
+  attendance: "Attendance",
+  taskCompletion: "Task completion",
+};

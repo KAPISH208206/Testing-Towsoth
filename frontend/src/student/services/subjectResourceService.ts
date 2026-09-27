@@ -104,14 +104,6 @@ export interface LearningPathModule {
 
 export interface LearningPathInsight { message: string; type: string; }
 
-export interface AnalyticsHeatmapTopic { name: string; strength: string; accuracy: number; }
-
-export interface AnalyticsSnapshot {
-  accuracy: string; avgTimePerQuestion: string; avgTimeTarget: string;
-  scoreTrendIndicator: string; scoreTrendLabel: string;
-  rankImpact: string; rankImpactLabel: string;
-}
-
 export interface TestAnalyticsVideo {
   title: string; instructor: string; duration: string; level: string; views: string; rating: string;
 }
@@ -156,10 +148,10 @@ export async function getResourceViewerContent(): Promise<{
   formulaData: FormulaItem[]; conceptData: ConceptItem[]; diagramData: DiagramItem[];
   mistakeData: MistakeItem[]; strategyData: StrategyItem[]; quickFacts: string[]; keyEquations: string[];
 }> {
-  const res = await api.get<ApiResponse<ReturnType<typeof getResourceViewerContent>>>(
+  const res = await api.get<ApiResponse<Awaited<ReturnType<typeof getResourceViewerContent>>>>(
     "/subjects/resource-viewer"
   );
-  return res.data as Awaited<ReturnType<typeof getResourceViewerContent>>;
+  return res.data;
 }
 
 export async function getVideoPlayerSupportData(): Promise<{ discussionThreads: DiscussionThread[]; transcript: TranscriptItem[] }> {
@@ -190,13 +182,6 @@ export async function getRevisionPlannerContent(): Promise<{
 export async function getLearningPathContent(): Promise<{ modules: LearningPathModule[]; aiInsight: LearningPathInsight }> {
   const res = await api.get<ApiResponse<{ modules: LearningPathModule[]; aiInsight: LearningPathInsight }>>(
     "/subjects/learning-path"
-  );
-  return res.data;
-}
-
-export async function getAnalyticsViewContent(): Promise<{ snapshot: AnalyticsSnapshot; topics: AnalyticsHeatmapTopic[] }> {
-  const res = await api.get<ApiResponse<{ snapshot: AnalyticsSnapshot; topics: AnalyticsHeatmapTopic[] }>>(
-    "/subjects/analytics-view"
   );
   return res.data;
 }

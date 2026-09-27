@@ -21,7 +21,3 @@ export { TopicSelectionPage } from "./TopicSelectionPage";
 export { VideoPlayerPage } from "./VideoPlayerPage";
 export { WeakTopicsPage } from "./WeakTopicsPage";
 export { WeakTopicsSection } from "./WeakTopicsSection";
-export { PracticeWorkspace } from "./PracticeWorkspace";
-export { MicroFixSession } from "./MicroFixSession";
-export { LearningLoopPanel } from "./LearningLoopPanel";
-export { AnalyticsView } from "./AnalyticsView";

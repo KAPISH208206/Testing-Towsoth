@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, ReactNode, useEffect } from 'react';
 import { logger } from '../utils/logger';
-import { safeJsonParse, safeJsonStringify } from '../utils/storageUtils';
+import { adminApi } from '../services/apiClient';
 
 // Branding Configuration
 export interface BrandingConfig {
@@ -88,11 +88,11 @@ const InstitutionBrandingContext = createContext<InstitutionBrandingContextType 
 // Default Platform Branding (Fallback)
 const DEFAULT_BRANDING: BrandingConfig = {
   institutionId: 'default',
-  institutionName: 'Towsoth University',
-  displayName: 'Towsoth University',
+  institutionName: '',
+  displayName: '',
   primaryColor: '#1e40af', // Professional blue
   secondaryColor: '#8b5cf6', // Subtle purple
-  tagline: 'Excellence in Education',
+  tagline: '',
   watermarkEnabled: true,
   watermarkPosition: 'center',
   watermarkOpacity: 0.05,
@@ -101,31 +101,47 @@ const DEFAULT_BRANDING: BrandingConfig = {
   footerShowTagline: false,
 };
 
-const STORAGE_KEY = 'institutionBranding';
-const AUDIT_LOG_KEY = 'brandingAuditLog';
-const HISTORY_KEY = 'brandingHistory';
+// Fields stored on the Institution document (PUT /admin/institution/branding).
+const SERVER_FIELDS = ['displayName', 'primaryColor', 'secondaryColor', 'logoUrl', 'tagline', 'watermarkEnabled', 'watermarkPosition', 'watermarkOpacity', 'footerEnabled', 'footerShowCopyright', 'footerShowTagline'] as const;
+const toServer = (b: Partial<BrandingConfig>) => {
+  const out: Record<string, unknown> = {};
+  for (const key of SERVER_FIELDS) if (key in b) out[key] = b[key] ?? '';
+  return out;
+};
 
 export function InstitutionBrandingProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<InstitutionBrandingState>(() => {
-    const savedBranding = localStorage.getItem(STORAGE_KEY);
-    const savedAuditLog = localStorage.getItem(AUDIT_LOG_KEY);
-    const savedHistory = localStorage.getItem(HISTORY_KEY);
-
-    return {
-      branding: safeJsonParse<BrandingConfig>(savedBranding, DEFAULT_BRANDING),
-      previewBranding: null,
-      isPreviewMode: false,
-      auditLog: safeJsonParse<BrandingAuditLog[]>(savedAuditLog, []),
-      brandingHistory: safeJsonParse<BrandingConfig[]>(savedHistory, [DEFAULT_BRANDING]),
-    };
+  const [state, setState] = useState<InstitutionBrandingState>({
+    branding: DEFAULT_BRANDING,
+    previewBranding: null,
+    isPreviewMode: false,
+    auditLog: [],
+    brandingHistory: [],
   });
 
-  // Persist to localStorage
+  // The institution's real branding lives on its Institution record, so
+  // every admin and device sees the same thing.
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, safeJsonStringify(state.branding, '{}'));
-    localStorage.setItem(AUDIT_LOG_KEY, safeJsonStringify(state.auditLog, '[]'));
-    localStorage.setItem(HISTORY_KEY, safeJsonStringify(state.brandingHistory, '[]'));
-  }, [state.branding, state.auditLog, state.brandingHistory]);
+    let cancelled = false;
+    adminApi
+      .get<{ data: { institution: { id: string | null; name: string; tagline?: string; branding?: Partial<BrandingConfig> } } }>('/data/institution')
+      .then((res) => {
+        if (cancelled) return;
+        const inst = res.data.institution;
+        const b = inst.branding || {};
+        const loaded: BrandingConfig = {
+          ...DEFAULT_BRANDING,
+          ...Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined && v !== null)),
+          institutionId: inst.id || 'default',
+          institutionName: inst.name,
+          displayName: b.displayName || inst.name,
+          tagline: b.tagline || inst.tagline || '',
+          logoUrl: b.logoUrl || undefined,
+        };
+        setState((prev) => ({ ...prev, branding: loaded, brandingHistory: [loaded] }));
+      })
+      .catch((err) => logger.error('Failed to load institution branding', err));
+    return () => { cancelled = true; };
+  }, []);
 
   // Apply branding to CSS variables
   useEffect(() => {
@@ -315,7 +331,10 @@ export function InstitutionBrandingProvider({ children }: { children: ReactNode 
     }
 
     const oldBranding = state.branding;
-    const newBranding = { ...oldBranding, ...updates };
+    // Persist first; only reflect what the server actually saved.
+    const res = await adminApi.put<{ data: { branding: Partial<BrandingConfig> } }>('/institution/branding', toServer({ ...oldBranding, ...updates }));
+    const saved = res.data.branding;
+    const newBranding: BrandingConfig = { ...oldBranding, ...updates, ...saved, logoUrl: saved.logoUrl || undefined };
 
     setState((prev) => ({
       ...prev,
@@ -338,25 +357,25 @@ export function InstitutionBrandingProvider({ children }: { children: ReactNode 
         );
       }
     });
-
-    // Simulate API call
-    await new Promise((resolve) => setTimeout(resolve, 300));
   };
 
+  // Reset = platform default colours and the institution's own name.
   const resetBranding = async (): Promise<void> => {
     const oldBranding = state.branding;
-
-    setState((prev) => ({
-      ...prev,
-      branding: DEFAULT_BRANDING,
-      brandingHistory: [DEFAULT_BRANDING, ...prev.brandingHistory].slice(0, 10),
-      isPreviewMode: false,
-      previewBranding: null,
-    }));
-
-    addAuditLog('branding-reset', undefined, JSON.stringify(oldBranding), JSON.stringify(DEFAULT_BRANDING));
-
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await updateBranding({
+      displayName: oldBranding.institutionName,
+      primaryColor: DEFAULT_BRANDING.primaryColor,
+      secondaryColor: DEFAULT_BRANDING.secondaryColor,
+      tagline: '',
+      logoUrl: '',
+      watermarkEnabled: DEFAULT_BRANDING.watermarkEnabled,
+      watermarkPosition: DEFAULT_BRANDING.watermarkPosition,
+      watermarkOpacity: DEFAULT_BRANDING.watermarkOpacity,
+      footerEnabled: DEFAULT_BRANDING.footerEnabled,
+      footerShowCopyright: DEFAULT_BRANDING.footerShowCopyright,
+      footerShowTagline: DEFAULT_BRANDING.footerShowTagline,
+    });
+    addAuditLog('branding-reset', undefined, JSON.stringify(oldBranding), undefined);
   };
 
   const rollbackToPrevious = async (): Promise<void> => {
@@ -367,12 +386,7 @@ export function InstitutionBrandingProvider({ children }: { children: ReactNode 
     const previousBranding = state.brandingHistory[1];
     const currentBranding = state.branding;
 
-    setState((prev) => ({
-      ...prev,
-      branding: previousBranding,
-      isPreviewMode: false,
-      previewBranding: null,
-    }));
+    await updateBranding(previousBranding);
 
     addAuditLog(
       'branding-updated',
@@ -381,8 +395,6 @@ export function InstitutionBrandingProvider({ children }: { children: ReactNode 
       JSON.stringify(previousBranding),
       { action: 'rollback' }
     );
-
-    await new Promise((resolve) => setTimeout(resolve, 300));
   };
 
   // Preview Mode
@@ -413,22 +425,26 @@ export function InstitutionBrandingProvider({ children }: { children: ReactNode 
 
   // Logo Management
   const uploadLogo = async (file: File): Promise<string> => {
-    // Validate file
-    if (!file.type.match(/^image\/(png|svg\+xml|jpeg)$/)) {
-      throw new Error('Invalid file type. Only PNG, SVG, and JPEG are supported.');
+    // Raster images only (an SVG can carry script); stored on the
+    // institution record, so keep it small.
+    if (!/^image\/(png|jpeg|webp)$/.test(file.type)) {
+      throw new Error('Invalid file type. Only PNG, JPEG, and WebP are supported.');
     }
 
-    if (file.size > 2 * 1024 * 1024) {
-      throw new Error('File too large. Maximum size is 2MB.');
+    if (file.size > 500 * 1024) {
+      throw new Error('File too large. Maximum size is 500 KB.');
     }
 
-    // Simulate upload - in production, upload to cloud storage
     const reader = new FileReader();
     return new Promise((resolve, reject) => {
       reader.onload = async (e) => {
         const logoUrl = e.target?.result as string;
-        
-        await updateBranding({ logoUrl });
+        try {
+          await updateBranding({ logoUrl });
+        } catch (err) {
+          reject(err);
+          return;
+        }
         addAuditLog('logo-uploaded', 'logoUrl', state.branding.logoUrl, logoUrl, {
           fileName: file.name,
           fileSize: file.size,
@@ -444,7 +460,7 @@ export function InstitutionBrandingProvider({ children }: { children: ReactNode 
 
   const removeLogo = async (): Promise<void> => {
     const oldLogoUrl = state.branding.logoUrl;
-    await updateBranding({ logoUrl: undefined });
+    await updateBranding({ logoUrl: '' });
     addAuditLog('logo-removed', 'logoUrl', oldLogoUrl, undefined);
   };
 

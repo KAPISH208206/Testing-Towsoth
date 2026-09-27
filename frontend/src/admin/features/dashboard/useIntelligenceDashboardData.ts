@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useAdminIntelligence } from '../../contexts/AdminIntelligenceContext';
 import { useData } from '../../contexts/DataContext';
+import { formatMetric } from '../../utils/calculations';
 
 export interface IntelligenceWidgetMetric {
   value: string;
@@ -10,7 +11,7 @@ export interface IntelligenceWidgetMetric {
 
 export function useIntelligenceDashboardData() {
   const { intelligence } = useAdminIntelligence();
-  const { students, faculty, getInstitutionMetrics } = useData();
+  const { students, faculty, getInstitutionMetrics, institution } = useData();
 
   const metrics = useMemo<Record<string, IntelligenceWidgetMetric>>(() => {
     const institutionMetrics = getInstitutionMetrics();
@@ -28,11 +29,11 @@ export function useIntelligenceDashboardData() {
         tone: 'default',
       },
       'attendance-rate': {
-        value: `${institutionMetrics.averageAttendance.toFixed(1)}%`,
-        tone: institutionMetrics.averageAttendance < 80 ? 'warning' : 'success',
+        value: formatMetric(institutionMetrics.averageAttendance, 1, '%'),
+        tone: institutionMetrics.averageAttendance !== null && institutionMetrics.averageAttendance < 80 ? 'warning' : 'success',
       },
       'academic-session': {
-        value: '2024-2025',
+        value: institution.academicSession || 'Not set',
         tone: 'info',
       },
       'at-risk-students': {
@@ -48,7 +49,7 @@ export function useIntelligenceDashboardData() {
         tone: 'info',
       },
     };
-  }, [faculty.length, getInstitutionMetrics, intelligence.smartWidgets, intelligence.systemHealth.issues, students.length]);
+  }, [faculty.length, getInstitutionMetrics, institution.academicSession, intelligence.smartWidgets, intelligence.systemHealth.issues, students.length]);
 
   return {
     layers: intelligence.dashboardLayers.filter((layer) => layer.visible),

@@ -57,24 +57,53 @@ const studentSchema = new mongoose.Schema(
       type: String,
       default: null,
     },
+    // Coaching-style goal (only used where the institution shows rankings).
     targetRank: {
       type: String,
       default: null,
     },
+    // The student's own target on the institution's grading scale (e.g. a
+    // CGPA of 8.5, or 85%). The scale is stored with it so a later change of
+    // grading scale can't turn an old target into a meaningless number.
+    targetGrade: { type: Number, default: null },
+    targetGradeScale: { type: String, default: null },
     stream: {
       type: String,
-      default: null, // e.g. "JEE", "NEET"
+      default: null, // free-text track, e.g. an entrance exam for coaching students
     },
     focusModeEnabled: {
       type: Boolean,
       default: false,
     },
+    // Per-student app preferences (Settings page). Validated in
+    // studentPreferencesController; defaults applied when read.
+    preferences: {
+      motivationTone: { type: String, default: undefined },
+      aiIntensity: { type: Number, default: undefined },
+      language: { type: String, default: undefined },
+      theme: { type: String, default: undefined },
+      // One switch per kind of notification a student can receive
+      // (utils/notify.js honours them).
+      notifications: {
+        assessments: { type: Boolean, default: undefined },
+        marks: { type: Boolean, default: undefined },
+        attendance: { type: Boolean, default: undefined },
+        messages: { type: Boolean, default: undefined },
+      },
+    },
     isActive: {
       type: Boolean,
       default: true,
     },
+    // Set only by a Super Admin. An institution admin can't clear it and
+    // never sees it (their view just shows the account as Inactive).
+    platformSuspended: { type: Boolean, default: false },
     manualRiskFlag: { type: Boolean, default: false },
     lastLoginAt: { type: Date, default: null },
+    // Access tokens issued before this instant are rejected (password change/reset, force logout).
+    sessionsInvalidatedAt: { type: Date, default: null },
+    // Set for admin-issued temporary passwords; cleared on first password change.
+    mustChangePassword: { type: Boolean, default: false },
     // Filled in by the student themself on the self-enrollment (joining
     // link) form. All optional — students created directly by Admin
     // (createStudent) never populate these, and that's fine.

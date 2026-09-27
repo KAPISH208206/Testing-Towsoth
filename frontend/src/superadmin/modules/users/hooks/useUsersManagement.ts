@@ -14,6 +14,8 @@ interface UseUsersManagementResult {
   setSearchTerm: (value: string) => void;
   setStatusFilter: (value: UsersFilters["statusFilter"]) => void;
   setRoleFilter: (value: UsersFilters["roleFilter"]) => void;
+  setInstitutionFilter: (value: UsersFilters["institutionFilter"]) => void;
+  institutionOptions: string[];
   // suspendUser/activateUser/forceLogout/resetUserPassword now call the
   // real backend (see AppContext) instead of mutating local mock state.
   suspendUser: (id: string, reason: string) => Promise<void>;
@@ -27,6 +29,7 @@ const DEFAULT_FILTERS: UsersFilters = {
   searchTerm: "",
   statusFilter: "all",
   roleFilter: "all",
+  institutionFilter: "all",
 };
 
 /**
@@ -44,7 +47,11 @@ const DEFAULT_FILTERS: UsersFilters = {
 export function useUsersManagement(): UseUsersManagementResult {
   const { users, isLoading, error, refetch, suspendUser, activateUser, forceLogout, resetUserPassword } = useApp();
 
-  const [selectedUser, setSelectedUser] = useState<UserData | null>(null);
+  // Selection is kept by id so the open detail view reflects live changes
+  // (e.g. status right after Suspend / Reactivate).
+  const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
+  const selectedUser = useMemo(() => users.find((u) => u.id === selectedUserId) ?? null, [users, selectedUserId]);
+  const setSelectedUser = useCallback((user: UserData | null) => setSelectedUserId(user?.id ?? null), []);
   const [filters, setFilters] = useState<UsersFilters>(DEFAULT_FILTERS);
 
   const filteredUsers = useMemo(() => {
@@ -57,10 +64,16 @@ export function useUsersManagement(): UseUsersManagementResult {
 
       const matchesStatus = filters.statusFilter === "all" || user.status === filters.statusFilter;
       const matchesRole = filters.roleFilter === "all" || user.role === filters.roleFilter;
+      const matchesInstitution = filters.institutionFilter === "all" || user.institution === filters.institutionFilter;
 
-      return matchesSearch && matchesStatus && matchesRole;
+      return matchesSearch && matchesStatus && matchesRole && matchesInstitution;
     });
-  }, [filters.roleFilter, filters.searchTerm, filters.statusFilter, users]);
+  }, [filters, users]);
+
+  const institutionOptions = useMemo(
+    () => [...new Set(users.map((u) => u.institution).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
+    [users]
+  );
 
   const stats = useMemo<UsersStats>(() => {
     return {
@@ -83,6 +96,10 @@ export function useUsersManagement(): UseUsersManagementResult {
     setFilters((prev) => ({ ...prev, roleFilter: value }));
   }, []);
 
+  const setInstitutionFilter = useCallback((value: UsersFilters["institutionFilter"]) => {
+    setFilters((prev) => ({ ...prev, institutionFilter: value }));
+  }, []);
+
   return {
     users,
     filteredUsers,
@@ -95,6 +112,8 @@ export function useUsersManagement(): UseUsersManagementResult {
     setSearchTerm,
     setStatusFilter,
     setRoleFilter,
+    setInstitutionFilter,
+    institutionOptions,
     suspendUser,
     activateUser,
     forceLogout,

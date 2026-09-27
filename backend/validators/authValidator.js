@@ -8,14 +8,14 @@ const handleValidation = (req, res, next) => {
 };
 
 const validateLogin = [
-  body("email").trim().isEmail().withMessage("Valid email required."),
-  body("password").notEmpty().withMessage("Password required."),
+  body("email").isString().trim().isEmail().withMessage("Valid email required."),
+  body("password").isString().notEmpty().isLength({ max: 128 }).withMessage("Password required."),
   handleValidation,
 ];
 
 const validateChangePassword = [
-  body("currentPassword").notEmpty().withMessage("Current password required."),
-  body("newPassword").isLength({ min: 6 }).withMessage("New password min 6 chars."),
+  body("currentPassword").isString().notEmpty().withMessage("Current password required."),
+  body("newPassword").isString().withMessage("New password required."),
   handleValidation,
 ];
 

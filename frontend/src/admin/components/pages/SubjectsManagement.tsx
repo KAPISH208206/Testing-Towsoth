@@ -3,6 +3,7 @@ import { Plus, Edit2, Trash2, AlertTriangle, Check, BookOpen } from 'lucide-reac
 import { useData } from '../../contexts/DataContext';
 import { useToast } from '../../contexts/ToastContext';
 import type { Subject } from '../../data/entities';
+import { useEscapeKey } from '../../hooks/useEscapeKey';
 
 type SubjectType = 'Core' | 'Elective' | 'Lab';
 
@@ -76,6 +77,8 @@ export function SubjectsManagement() {
     setShowModal(false);
     setEditingSubject(null);
   };
+  useEscapeKey(showModal, handleCloseModal);
+  useEscapeKey(deleteWarning !== null, () => setDeleteWarning(null));
 
   const handleSave = async () => {
     if (!formData.streamId || !formData.name.trim() || !formData.code.trim()) {

@@ -2,61 +2,52 @@ import { useEffect, useState } from "react";
 import { X, CheckCircle2, ChevronRight, ChevronLeft, Building2, Palette, Package, Layers, UserPlus, FileCheck } from "lucide-react";
 import { useApp } from "../contexts/AppContext";
 import type { NewInstitutionData } from "../types/domain";
+import { useEscapeKey } from "../hooks/useEscapeKey";
+import { formatStorageMb } from "../utils/formatStorage";
+import { INSTITUTION_FEATURES } from '../modules/institutions/services/institutionsService';
+
+// A plan's feature list mixes platform switches with commercial extras
+// (support level, etc.); only the platform switches go on the institution.
+const PLATFORM_FEATURE_IDS = INSTITUTION_FEATURES.map((f) => f.id);
+import { INSTITUTION_TYPES, academicSessionOptions, browserCountry, browserTimeZone, currentAcademicSession, timeZoneOptions } from "../../services/institutionTypes";
 
 interface AddInstitutionWizardProps {
   isOpen: boolean;
   onClose: () => void;
 }
 
-const TIMEZONES = [
-  "UTC",
-  "America/New_York",
-  "America/Chicago",
-  "America/Denver",
-  "America/Los_Angeles",
-  "Europe/London",
-  "Europe/Paris",
-  "Asia/Tokyo",
-  "Asia/Singapore",
-  "Australia/Sydney",
-];
+const TIMEZONES = timeZoneOptions();
 
+// Suggestions only — any country can be typed.
 const COUNTRIES = [
-  "United States",
-  "United Kingdom",
-  "Canada",
-  "Australia",
-  "Germany",
-  "France",
-  "India",
-  "Singapore",
-  "Japan",
+  "India", "United States", "United Kingdom", "Canada", "Australia", "United Arab Emirates", "Saudi Arabia",
+  "Singapore", "Malaysia", "Indonesia", "Philippines", "Bangladesh", "Nepal", "Sri Lanka", "Pakistan",
+  "South Africa", "Nigeria", "Kenya", "Egypt", "Germany", "France", "Spain", "Italy", "Netherlands",
+  "Ireland", "New Zealand", "Japan", "South Korea", "China", "Brazil", "Mexico", "Argentina",
 ];
 
-const ACADEMIC_SESSIONS = [
-  "2024-2025",
-  "2025-2026",
-  "2026-2027",
-];
+const ACADEMIC_SESSIONS = academicSessionOptions();
+
+const initialFormData = (): Partial<NewInstitutionData> => ({
+  type: undefined,
+  country: browserCountry() || "India",
+  timezone: browserTimeZone(),
+  academicSession: currentAcademicSession(),
+  planId: null, // resolved once real plans load, see useEffect below
+  featuresEnabled: [],
+  autoStructureEnabled: true,
+  branding: {
+    primaryColor: "#1e40af",
+    secondaryColor: "#3b82f6",
+  },
+});
 
 export function AddInstitutionWizard({ isOpen, onClose }: AddInstitutionWizardProps) {
   const { createInstitution, plans, institutions } = useApp();
   const [currentStep, setCurrentStep] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [formData, setFormData] = useState<Partial<NewInstitutionData>>({
-    type: "university",
-    country: "United States",
-    timezone: "America/New_York",
-    academicSession: "2025-2026",
-    planId: null, // resolved once real plans load, see useEffect below
-    featuresEnabled: [],
-    autoStructureEnabled: true,
-    branding: {
-      primaryColor: "#1e40af",
-      secondaryColor: "#3b82f6",
-    },
-  });
+  const [formData, setFormData] = useState<Partial<NewInstitutionData>>(initialFormData);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   // Once real plans load from the backend, default to a "pro" tier plan
@@ -68,6 +59,7 @@ export function AddInstitutionWizard({ isOpen, onClose }: AddInstitutionWizardPr
     }
   }, [plans, formData.planId]);
 
+  useEscapeKey(isOpen && !isSubmitting, onClose);
   if (!isOpen) return null;
 
   const steps = [
@@ -89,7 +81,8 @@ export function AddInstitutionWizard({ isOpen, onClose }: AddInstitutionWizardPr
       } else if (institutions.some(i => i.name.toLowerCase() === normalizedName)) {
         newErrors.name = "Institution name must be unique";
       }
-      if (!formData.country) newErrors.country = "Country is required";
+      if (!formData.type) newErrors.type = "Choose what kind of institution this is";
+      if (!formData.country?.trim()) newErrors.country = "Country is required";
       if (!formData.timezone) newErrors.timezone = "Timezone is required";
       if (!formData.academicSession) newErrors.academicSession = "Academic session is required";
     }
@@ -151,19 +144,7 @@ export function AddInstitutionWizard({ isOpen, onClose }: AddInstitutionWizardPr
     // Reset form only after a confirmed successful creation
     setCurrentStep(1);
     setSubmitError(null);
-    setFormData({
-      type: "university",
-      country: "United States",
-      timezone: "America/New_York",
-      academicSession: "2025-2026",
-      planId: null,
-      featuresEnabled: [],
-      autoStructureEnabled: true,
-      branding: {
-        primaryColor: "#1e40af",
-        secondaryColor: "#3b82f6",
-      },
-    });
+    setFormData(initialFormData());
   };
 
   const updateFormData = (updates: Partial<NewInstitutionData>) => {
@@ -237,7 +218,7 @@ export function AddInstitutionWizard({ isOpen, onClose }: AddInstitutionWizardPr
                   className={`w-full bg-white border rounded px-3 py-2 text-[13px] text-[#1f2937] focus:outline-none focus:ring-1 ${
                     errors.name ? "border-red-500 focus:border-red-500 focus:ring-red-500" : "border-[#d8dce2] focus:border-[#1e40af] focus:ring-[#1e40af]"
                   }`}
-                  placeholder="e.g., Oxford University"
+                  placeholder="e.g., Sunrise Public School, Apex Coaching Centre, City University"
                 />
                 {errors.name && <p className="text-[12px] text-red-600 mt-1">{errors.name}</p>}
               </div>
@@ -246,12 +227,14 @@ export function AddInstitutionWizard({ isOpen, onClose }: AddInstitutionWizardPr
                 <label className="block text-[13px] text-[#1f2937] font-medium mb-1.5">
                   Institution Type <span className="text-red-600">*</span>
                 </label>
-                <div className="grid grid-cols-3 gap-3">
-                  {["school", "college", "university"].map((type) => (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {INSTITUTION_TYPES.map((type) => (
                     <button
                       key={type}
-                      onClick={() => updateFormData({ type: type as "school" | "college" | "university" })}
-                      className={`px-4 py-3 border-2 rounded text-[13px] font-medium capitalize transition-colors ${
+                      type="button"
+                      aria-pressed={formData.type === type}
+                      onClick={() => updateFormData({ type })}
+                      className={`px-3 py-2.5 border-2 rounded text-[13px] font-medium transition-colors ${
                         formData.type === type
                           ? "border-[#1e40af] bg-blue-50 text-[#1e40af]"
                           : "border-[#e8eaed] text-[#6b7280] hover:border-[#d8dce2]"
@@ -261,6 +244,7 @@ export function AddInstitutionWizard({ isOpen, onClose }: AddInstitutionWizardPr
                     </button>
                   ))}
                 </div>
+                {errors.type && <p className="text-[12px] text-red-600 mt-1">{errors.type}</p>}
               </div>
 
               <div className="grid grid-cols-2 gap-4">
@@ -268,15 +252,20 @@ export function AddInstitutionWizard({ isOpen, onClose }: AddInstitutionWizardPr
                   <label className="block text-[13px] text-[#1f2937] font-medium mb-1.5">
                     Country/Region <span className="text-red-600">*</span>
                   </label>
-                  <select
+                  <input
+                    list="country-suggestions"
                     value={formData.country || ""}
                     onChange={(e) => updateFormData({ country: e.target.value })}
-                    className="w-full bg-white border border-[#d8dce2] rounded px-3 py-2 text-[13px] text-[#1f2937]"
-                  >
+                    maxLength={60}
+                    className={`w-full bg-white border rounded px-3 py-2 text-[13px] text-[#1f2937] ${errors.country ? "border-red-500" : "border-[#d8dce2]"}`}
+                    placeholder="Start typing a country"
+                  />
+                  <datalist id="country-suggestions">
                     {COUNTRIES.map((country) => (
-                      <option key={country} value={country}>{country}</option>
+                      <option key={country} value={country} />
                     ))}
-                  </select>
+                  </datalist>
+                  {errors.country && <p className="text-[12px] text-red-600 mt-1">{errors.country}</p>}
                 </div>
 
                 <div>
@@ -288,7 +277,7 @@ export function AddInstitutionWizard({ isOpen, onClose }: AddInstitutionWizardPr
                     onChange={(e) => updateFormData({ timezone: e.target.value })}
                     className="w-full bg-white border border-[#d8dce2] rounded px-3 py-2 text-[13px] text-[#1f2937]"
                   >
-                    {TIMEZONES.map((tz) => (
+                    {(TIMEZONES.includes(formData.timezone || "") ? TIMEZONES : [formData.timezone || "UTC", ...TIMEZONES]).map((tz) => (
                       <option key={tz} value={tz}>{tz}</option>
                     ))}
                   </select>
@@ -394,7 +383,7 @@ export function AddInstitutionWizard({ isOpen, onClose }: AddInstitutionWizardPr
                     {formData.branding?.displayName || formData.name || "Institution Name"}
                   </div>
                   <div className="text-white/80 text-[12px]">
-                    {((formData.type?.charAt(0).toUpperCase() ?? "") + (formData.type?.slice(1) ?? "")).trim()}
+                    {formData.type ?? ""}
                   </div>
                 </div>
               </div>
@@ -416,7 +405,7 @@ export function AddInstitutionWizard({ isOpen, onClose }: AddInstitutionWizardPr
                   {plans.map((plan) => (
                     <button
                       key={plan.id}
-                      onClick={() => updateFormData({ planId: plan.id, featuresEnabled: plan.features })}
+                      onClick={() => updateFormData({ planId: plan.id, featuresEnabled: plan.features.filter((f) => PLATFORM_FEATURE_IDS.includes(f)) })}
                       className={`p-4 border-2 rounded text-left transition-colors ${
                         formData.planId === plan.id
                           ? "border-[#1e40af] bg-blue-50"
@@ -425,11 +414,11 @@ export function AddInstitutionWizard({ isOpen, onClose }: AddInstitutionWizardPr
                     >
                       <div className="text-[14px] text-[#1f2937] font-semibold mb-1">{plan.name}</div>
                       <div className="text-[20px] text-[#1e40af] font-semibold mb-2">
-                        ${(plan.price / 100).toLocaleString()}<span className="text-[12px] text-[#6b7280]">/mo</span>
+                        ${plan.price.toLocaleString()}<span className="text-[12px] text-[#6b7280]">/mo</span>
                       </div>
                       <div className="text-[11px] text-[#6b7280] space-y-0.5">
                         <div>• {plan.userLimit.toLocaleString()} users</div>
-                        <div>• {plan.storageLimit} GB storage</div>
+                        <div>• {formatStorageMb(plan.storageLimit)} storage</div>
                         <div>• {plan.features.length} features</div>
                       </div>
                     </button>
@@ -602,7 +591,7 @@ export function AddInstitutionWizard({ isOpen, onClose }: AddInstitutionWizardPr
                     </div>
                     <div>
                       <div className="text-[12px] text-[#6b7280]">Type</div>
-                      <div className="text-[13px] text-[#1f2937] capitalize">{formData.type}</div>
+                      <div className="text-[13px] text-[#1f2937]">{formData.type}</div>
                     </div>
                     <div>
                       <div className="text-[12px] text-[#6b7280]">Location</div>
@@ -632,7 +621,7 @@ export function AddInstitutionWizard({ isOpen, onClose }: AddInstitutionWizardPr
                     </div>
                     <div>
                       <div className="text-[12px] text-[#6b7280]">Storage</div>
-                      <div className="text-[13px] text-[#1f2937]">{selectedPlan?.storageLimit} GB</div>
+                      <div className="text-[13px] text-[#1f2937]">{selectedPlan ? formatStorageMb(selectedPlan.storageLimit) : "—"}</div>
                     </div>
                   </div>
                 </div>

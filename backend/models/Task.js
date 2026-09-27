@@ -27,7 +27,7 @@ const taskSchema = new mongoose.Schema(
     },
     type: {
       type: String,
-      enum: ["study", "assignment", "test", "deadline", "personal"],
+      enum: ["study", "practice", "revision", "assignment", "test", "deadline", "personal"],
       default: "study",
     },
     estimatedTime: { type: Number, default: null }, // minutes

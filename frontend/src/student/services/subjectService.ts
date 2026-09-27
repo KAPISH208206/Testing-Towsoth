@@ -8,9 +8,29 @@ export interface LearningHubItem {
   duration?: string;
   progress?: number;
   thumbnail?: string;
+  lastTopic?: string;
+  timeLeft?: string;
+  difficulty?: string;
+  reason?: string;
+  urgency?: "High" | "Medium" | "Low";
+  accuracy?: number | null;
+  lastStudied?: string;
+  questions?: number;
+  size?: string;
+  url?: string | null;
+}
+
+/** Rule-based next step computed by the server from the student's own data. */
+export interface LearningHubSuggestion {
+  title: string;
+  subtitle: string;
+  reason: string;
+  action: string;
+  target: "revision-plan" | "tests-guidelines" | "my-subjects";
 }
 
 export interface LearningHubData {
+  suggestion: LearningHubSuggestion;
   continueLearning: LearningHubItem[];
   recommendedForYou: LearningHubItem[];
   revisionBoost: LearningHubItem[];

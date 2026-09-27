@@ -1,9 +1,7 @@
 const Institution = require("../models/Institution");
-const Batch = require("../models/Batch");
 const AttendanceRecord = require("../models/AttendanceRecord");
-const Assessment = require("../models/Assessment");
 const AssessmentMark = require("../models/AssessmentMark");
-const { sendSuccess, sendError } = require("../utils/apiResponse");
+const { sendSuccess, sendError, sendServerError } = require("../utils/apiResponse");
 
 // GET /api/admin/data/global-benchmark
 // Real replacement for TowsothGlobal.tsx's entirely fabricated "4,823
@@ -25,53 +23,36 @@ const getGlobalBenchmark = async (req, res) => {
   try {
     const myInstitutionId = req.user?.institutionId ?? null;
 
-    const institutions = await Institution.find().select("_id");
-    const totalInstitutions = institutions.length;
+    const totalInstitutions = await Institution.countDocuments();
     if (totalInstitutions === 0) {
       return sendSuccess(res, 200, "Benchmark fetched", { totalInstitutions: 0, hasEnoughData: false });
     }
 
-    const batches = await Batch.find().select("_id institutionId");
-    const institutionIdByBatchId = new Map(batches.map((b) => [b._id.toString(), b.institutionId]));
-
-    // Real attendance % per institution.
-    const attendanceRecords = await AttendanceRecord.find().select("batchId status");
-    const attendanceTally = new Map(); // institutionId -> { present, total }
-    for (const rec of attendanceRecords) {
-      const instId = institutionIdByBatchId.get(rec.batchId);
-      if (instId === undefined) continue;
-      const bucket = attendanceTally.get(instId) || { present: 0, total: 0 };
-      bucket.total++;
-      if (rec.status === "Present" || rec.status === "Late") bucket.present++;
-      attendanceTally.set(instId, bucket);
-    }
-    const attendanceByInstitution = new Map(
-      Array.from(attendanceTally.entries())
-        .filter(([, v]) => v.total > 0)
-        .map(([instId, v]) => [instId, (v.present / v.total) * 100])
-    );
-
-    // Real average assessment score % per institution.
-    const assessments = await Assessment.find().select("_id batchId totalMarks");
-    const assessmentById = new Map(assessments.map((a) => [a._id.toString(), a]));
-    const marks = await AssessmentMark.find().select("assessmentId marksObtained");
-    const scoreTally = new Map(); // institutionId -> { sum, count }
-    for (const m of marks) {
-      const a = assessmentById.get(m.assessmentId);
-      if (!a || !a.totalMarks) continue;
-      const instId = institutionIdByBatchId.get(a.batchId);
-      if (instId === undefined) continue;
-      const pct = (m.marksObtained / a.totalMarks) * 100;
-      const bucket = scoreTally.get(instId) || { sum: 0, count: 0 };
-      bucket.sum += pct;
-      bucket.count++;
-      scoreTally.set(instId, bucket);
-    }
-    const scoreByInstitution = new Map(
-      Array.from(scoreTally.entries())
-        .filter(([, v]) => v.count > 0)
-        .map(([instId, v]) => [instId, v.sum / v.count])
-    );
+    // Per-institution aggregates computed inside MongoDB (batch → institution
+    // join), instead of loading every attendance record and mark on the
+    // platform into memory on each request.
+    const batchJoin = [
+      { $lookup: { from: "batches", let: { b: "$batchId" }, pipeline: [{ $match: { $expr: { $eq: [{ $toString: "$_id" }, "$$b"] } } }, { $project: { institutionId: 1 } }], as: "batch" } },
+      { $unwind: "$batch" },
+    ];
+    const [attendanceRows, scoreRows] = await Promise.all([
+      AttendanceRecord.aggregate([
+        { $group: { _id: "$batchId", total: { $sum: { $cond: [{ $ne: ["$status", "Excused"] }, 1, 0] } }, present: { $sum: { $cond: [{ $in: ["$status", ["Present", "Late"]] }, 1, 0] } } } },
+        { $project: { batchId: "$_id", total: 1, present: 1 } },
+        ...batchJoin,
+        { $group: { _id: "$batch.institutionId", total: { $sum: "$total" }, present: { $sum: "$present" } } },
+      ]),
+      AssessmentMark.aggregate([
+        { $lookup: { from: "assessments", let: { a: "$assessmentId" }, pipeline: [{ $match: { $expr: { $eq: [{ $toString: "$_id" }, "$$a"] } } }, { $project: { batchId: 1, totalMarks: 1 } }], as: "assessment" } },
+        { $unwind: "$assessment" },
+        { $match: { "assessment.totalMarks": { $gt: 0 } } },
+        { $project: { batchId: "$assessment.batchId", pct: { $multiply: [{ $divide: ["$marksObtained", "$assessment.totalMarks"] }, 100] } } },
+        ...batchJoin,
+        { $group: { _id: "$batch.institutionId", avg: { $avg: "$pct" } } },
+      ]),
+    ]);
+    const attendanceByInstitution = new Map(attendanceRows.filter((r) => r.total > 0).map((r) => [r._id, (r.present / r.total) * 100]));
+    const scoreByInstitution = new Map(scoreRows.map((r) => [r._id, r.avg]));
 
     const rankAndPeers = (byInstitution, myId) => {
       const entries = Array.from(byInstitution.entries());
@@ -95,7 +76,7 @@ const getGlobalBenchmark = async (req, res) => {
       assessmentScore: scoreBenchmark,
     });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 

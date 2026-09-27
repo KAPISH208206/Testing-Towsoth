@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { Users, UserCheck, Calendar, Award, AlertTriangle, BookOpen, Target } from 'lucide-react';
 import { useData } from '../../contexts/DataContext';
+import { averageOf, formatMetric } from '../../utils/calculations';
 
 // Same passing-threshold convention as Analytics.tsx (Phase 26) — no
 // per-institution configurable value exists yet.
@@ -19,17 +20,15 @@ export function StudentDashboard() {
   } = useData();
 
   const { avgAttendance, avgGPA, highRiskCount, activeCount } = useMemo(() => {
-    if (students.length === 0) return { avgAttendance: 0, avgGPA: 0, highRiskCount: 0, activeCount: 0 };
-    let attSum = 0, gpaSum = 0, high = 0, active = 0;
+    let high = 0, active = 0;
     for (const s of students) {
-      attSum += getStudentAttendance(s.id);
-      gpaSum += getStudentGPA(s.id);
       if (getStudentRiskLevel(s.id) === 'High') high++;
       if (s.status === 'Active') active++;
     }
     return {
-      avgAttendance: attSum / students.length,
-      avgGPA: gpaSum / students.length,
+      // Averages cover only students with marked attendance / graded work.
+      avgAttendance: averageOf(students.map((s) => getStudentAttendance(s.id))),
+      avgGPA: averageOf(students.map((s) => getStudentGPA(s.id))),
       highRiskCount: high,
       activeCount: active,
     };
@@ -64,10 +63,8 @@ export function StudentDashboard() {
     () =>
       batches.map((batch) => {
         const batchStudents = students.filter((s) => s.batchId === batch.id);
-        const gpa = batchStudents.length ? batchStudents.reduce((sum, s) => sum + getStudentGPA(s.id), 0) / batchStudents.length : 0;
-        const attendance = batchStudents.length
-          ? batchStudents.reduce((sum, s) => sum + getStudentAttendance(s.id), 0) / batchStudents.length
-          : 0;
+        const gpa = averageOf(batchStudents.map((s) => getStudentGPA(s.id)));
+        const attendance = averageOf(batchStudents.map((s) => getStudentAttendance(s.id)));
         const atRisk = batchStudents.filter((s) => getStudentRiskLevel(s.id) === 'High').length;
         return { id: batch.id, name: batch.name, students: batchStudents.length, avgGPA: gpa, attendance, atRisk };
       }),
@@ -86,8 +83,8 @@ export function StudentDashboard() {
   const summaryStats = [
     { label: 'Total Students', value: students.length.toLocaleString(), icon: Users, description: 'All enrolled students' },
     { label: 'Active Students', value: activeCount.toLocaleString(), icon: UserCheck, description: 'Currently active' },
-    { label: 'Average Attendance', value: `${avgAttendance.toFixed(1)}%`, icon: Calendar, description: 'Overall attendance' },
-    { label: 'Average GPA', value: avgGPA.toFixed(1), icon: Award, description: 'Overall performance' },
+    { label: 'Average Attendance', value: formatMetric(avgAttendance, 1, '%'), icon: Calendar, description: 'Overall attendance' },
+    { label: 'Average GPA', value: formatMetric(avgGPA), icon: Award, description: 'Overall performance' },
     { label: 'Students at Risk', value: highRiskCount.toLocaleString(), icon: AlertTriangle, description: 'Require attention', isRisk: true },
   ];
 
@@ -180,13 +177,13 @@ export function StudentDashboard() {
                     <td className="px-5 py-3 text-[13px] text-[#111827]">{batch.name}</td>
                     <td className="px-5 py-3 text-[13px] text-[#374151] text-center">{batch.students}</td>
                     <td className="px-5 py-3 text-center">
-                      <span className={`text-[13px] ${batch.avgGPA >= 8.0 ? 'text-[#059669]' : batch.avgGPA >= 7.5 ? 'text-[#d97706]' : 'text-[#dc2626]'}`}>
-                        {batch.avgGPA.toFixed(1)}
+                      <span className={`text-[13px] ${batch.avgGPA === null ? 'text-[#9ca3af]' : batch.avgGPA >= 8.0 ? 'text-[#059669]' : batch.avgGPA >= 7.5 ? 'text-[#d97706]' : 'text-[#dc2626]'}`}>
+                        {formatMetric(batch.avgGPA)}
                       </span>
                     </td>
                     <td className="px-5 py-3 text-center">
-                      <span className={`text-[13px] ${batch.attendance >= 87 ? 'text-[#059669]' : batch.attendance >= 85 ? 'text-[#d97706]' : 'text-[#dc2626]'}`}>
-                        {batch.attendance.toFixed(1)}%
+                      <span className={`text-[13px] ${batch.attendance === null ? 'text-[#9ca3af]' : batch.attendance >= 87 ? 'text-[#059669]' : batch.attendance >= 85 ? 'text-[#d97706]' : 'text-[#dc2626]'}`}>
+                        {formatMetric(batch.attendance, 1, '%')}
                       </span>
                     </td>
                     <td className="px-5 py-3 text-center">

@@ -20,6 +20,7 @@ const notificationSchema = new mongoose.Schema(
         "subject.assigned",
         "message.received",
         "attendance.low",
+        "student.risk_alert",
       ],
       required: true,
     },

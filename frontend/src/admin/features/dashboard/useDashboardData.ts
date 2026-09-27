@@ -1,7 +1,6 @@
 import {
   AlertTriangle,
   Calendar,
-  Clock,
   FileText,
   TrendingUp,
   UserCog,
@@ -10,6 +9,7 @@ import {
 import { useMemo } from 'react';
 import { useAdminIntelligence } from '../../contexts/AdminIntelligenceContext';
 import { useData } from '../../contexts/DataContext';
+import { formatMetric } from '../../utils/calculations';
 import type {
   DashboardActionItem,
   DashboardActivityItem,
@@ -42,21 +42,7 @@ export function useDashboardData(): DashboardViewData {
   return useMemo(() => {
     const institutionMetrics = getInstitutionMetrics();
     const highRiskStudentCount = students.filter((student) => getStudentRiskLevel(student.id) === 'High').length;
-    const pendingIssueCount = intelligence.systemHealth.issues.filter(
-      (issue) => issue.severity === 'critical' || issue.severity === 'warning',
-    ).length;
-
     const actionCards: DashboardActionItem[] = [
-      {
-        id: 'pending-approvals',
-        title: 'Pending Approvals',
-        description: `${pendingIssueCount} operational items require review`,
-        icon: Clock,
-        tone: 'warning',
-        ctaLabel: 'Review Now',
-        target: '/notifications',
-        count: pendingIssueCount,
-      },
       {
         id: 'at-risk-students',
         title: 'At-Risk Students',
@@ -71,9 +57,9 @@ export function useDashboardData(): DashboardViewData {
       {
         id: 'attendance-overview',
         title: 'Attendance Watch',
-        description: `${institutionMetrics.averageAttendance.toFixed(1)}% average attendance`,
+        description: institutionMetrics.averageAttendance === null ? 'No attendance marked yet' : `${institutionMetrics.averageAttendance.toFixed(1)}% average attendance`,
         icon: Calendar,
-        tone: institutionMetrics.averageAttendance < 80 ? 'warning' : 'info',
+        tone: institutionMetrics.averageAttendance !== null && institutionMetrics.averageAttendance < 80 ? 'warning' : 'info',
         ctaLabel: 'Open Attendance',
         target: '/attendance',
       },
@@ -106,7 +92,7 @@ export function useDashboardData(): DashboardViewData {
       {
         id: 'avg-attendance',
         label: 'Avg. Attendance',
-        value: `${institutionMetrics.averageAttendance.toFixed(1)}%`,
+        value: formatMetric(institutionMetrics.averageAttendance, 1, '%'),
         icon: Calendar,
         target: '/attendance',
       },
@@ -119,7 +105,7 @@ export function useDashboardData(): DashboardViewData {
       },
     ];
 
-    const activityItems: DashboardActivityItem[] = recentActivity.slice(0, 8).map((entry) => ({
+    const activityItems: DashboardActivityItem[] = recentActivity.slice(0, 50).map((entry) => ({
       id: entry.id,
       action: `${entry.action} — ${entry.resource}`,
       user: entry.user,

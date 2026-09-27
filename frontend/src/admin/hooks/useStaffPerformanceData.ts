@@ -31,7 +31,7 @@ export function useStaffPerformanceData() {
   const loadStaffPerformance = () => {
     setIsLoading(true);
     adminApi
-      .get<ApiResponse<{ staff: StaffPerformanceRow[] }>>('/data/staff-performance')
+      .get<ApiResponse<{ staff: StaffPerformanceRow[] }>>('/staff-performance')
       .then((res) => setAllStaff(res.data.staff))
       .catch(() => {
         // Leave the list empty rather than blocking the page.
@@ -47,7 +47,7 @@ export function useStaffPerformanceData() {
     staffMemberId: string,
     input: { period: string; productivity: number; punctuality: number; teamwork: number; initiative: number; comments?: string }
   ) => {
-    await adminApi.post(`/data/staff/${staffMemberId}/performance-reviews`, input);
+    await adminApi.post(`/staff/${staffMemberId}/performance-reviews`, input);
     loadStaffPerformance();
   };
 

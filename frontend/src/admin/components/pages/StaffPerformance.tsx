@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Search, X, Star, Users, Filter, SlidersHorizontal } from 'lucide-react';
 import { useStaffPerformanceData } from '../../hooks/useStaffPerformanceData';
+import { useEscapeKey } from '../../hooks/useEscapeKey';
 
 export function StaffPerformance() {
   const {
@@ -24,6 +25,7 @@ export function StaffPerformance() {
   } = useStaffPerformanceData();
 
   const [reviewTargetId, setReviewTargetId] = useState<string | null>(null);
+  useEscapeKey(reviewTargetId !== null, () => setReviewTargetId(null));
   const [period, setPeriod] = useState('');
   const [productivity, setProductivity] = useState(3);
   const [punctuality, setPunctuality] = useState(3);

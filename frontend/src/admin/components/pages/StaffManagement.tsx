@@ -1,10 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Search, Download, Plus, MoreVertical, Users, Circle } from 'lucide-react';
 import { useStaffManagementData } from '../../hooks/useStaffManagementData';
 import { useData } from '../../contexts/DataContext';
+import { toCsv } from '../../../services/csv';
 
 export function StaffManagement() {
-  const [viewMode, setViewMode] = useState<'grid' | 'table'>('table');
   const {
     searchTerm,
     setSearchTerm,
@@ -45,7 +45,7 @@ export function StaffManagement() {
   const handleExport = () => {
     const headers = ['Staff ID', 'Name', 'Email', 'Role', 'Department', 'Status'];
     const rows = filteredStaff.map((s) => [s.staffId, s.name, s.email, s.role, s.department, s.status]);
-    const csv = [headers, ...rows].map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const csv = toCsv([headers, ...rows]);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -57,10 +57,20 @@ export function StaffManagement() {
     URL.revokeObjectURL(url);
   };
 
-  const handleToggleActive = async (staffId: string, currentStatus: string) => {
+  const handleToggleActive = async (staffId: string, name: string, currentStatus: string) => {
     setOpenRowMenuId(null);
-    await updateStaffRecord(staffId, { status: currentStatus === 'Active' ? 'Inactive' : 'Active' });
+    const deactivating = currentStatus === 'Active';
+    if (deactivating && !window.confirm(`Deactivate ${name}?`)) return;
+    await updateStaffRecord(staffId, { status: deactivating ? 'Inactive' : 'Active' });
   };
+
+  // Close an open row menu with Escape.
+  useEffect(() => {
+    if (!openRowMenuId) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpenRowMenuId(null); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [openRowMenuId]);
 
   const handleDeleteStaff = async (staffId: string, name: string) => {
     setOpenRowMenuId(null);
@@ -245,6 +255,8 @@ export function StaffManagement() {
                   <td className="px-5 py-4 text-center relative">
                     <button
                       onClick={() => setOpenRowMenuId(openRowMenuId === staff.id ? null : staff.id)}
+                      aria-label={`Actions for ${staff.name}`}
+                      aria-expanded={openRowMenuId === staff.id}
                       className="text-[#6b7280] hover:text-[#111827]"
                     >
                       <MoreVertical className="w-4 h-4" />
@@ -254,7 +266,7 @@ export function StaffManagement() {
                         <div className="fixed inset-0 z-10" onClick={() => setOpenRowMenuId(null)} />
                         <div className="absolute right-5 top-full mt-1 w-44 bg-white border border-[#d1d5db] shadow-lg z-20 text-left">
                           <button
-                            onClick={() => handleToggleActive(staff.id, staff.status)}
+                            onClick={() => handleToggleActive(staff.id, staff.name, staff.status)}
                             className="w-full px-3 py-2 text-[12px] text-[#374151] hover:bg-[#f9fafb] text-left"
                           >
                             {staff.status === 'Active' ? 'Deactivate' : 'Activate'}

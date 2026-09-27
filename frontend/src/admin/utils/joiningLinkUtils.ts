@@ -48,42 +48,8 @@ export interface StudentJoiningData {
   joiningLink?: JoiningLinkData;
 }
 
-/**
- * Generate a secure random token for joining link
- */
-export function generateSecureToken(): string {
-  // In production, use crypto.randomBytes or similar
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  let token = '';
-  for (let i = 0; i < 64; i++) {
-    token += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  return token;
-}
-
-/**
- * Generate joining link data
- */
-export function generateJoiningLink(
-  studentId: string,
-  institutionId: string,
-  generatedBy: string,
-  expiryDays: number = 7
-): JoiningLinkData {
-  const now = new Date();
-  const expiresAt = new Date(now);
-  expiresAt.setDate(expiresAt.getDate() + expiryDays);
-  
-  return {
-    token: generateSecureToken(),
-    studentId,
-    institutionId,
-    expiresAt,
-    createdAt: now,
-    isUsed: false,
-    generatedBy,
-  };
-}
+// Joining-link tokens are generated only on the server (256 random bits,
+// stored as a hash) — never in the browser.
 
 /**
  * Build complete joining URL

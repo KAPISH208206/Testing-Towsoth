@@ -9,6 +9,8 @@ const {
   getRecentResults,
   submitTestResult,
   getFixPlan,
+  listFixPlans,
+  completeFixPlan,
 } = require("../controllers/testController");
 
 router.get("/pyq-sets", protect, requireStudent, getPYQSets);
@@ -16,6 +18,8 @@ router.get("/upcoming", protect, requireStudent, getUpcomingTests);
 router.get("/completed", protect, requireStudent, getCompletedTests);
 router.get("/recent", protect, requireStudent, getRecentResults);
 router.post("/submit", protect, requireStudent, validateSubmitTest, submitTestResult);
+router.get("/fix-plans", protect, requireStudent, listFixPlans);
+router.patch("/fix-plans/:id/complete", protect, requireStudent, completeFixPlan);
 router.get("/:id/fix-plan", protect, requireStudent, getFixPlan);
 
 module.exports = router;

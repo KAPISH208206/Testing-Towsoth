@@ -2,37 +2,103 @@ const Content = require("../models/Content");
 const WeakTopic = require("../models/WeakTopic");
 const Subject = require("../models/Subject");
 const RevisionItem = require("../models/RevisionItem");
-const { sendSuccess, sendError } = require("../utils/apiResponse");
+const { studentContentScope } = require("../utils/institutionScope");
+const { sendSuccess, sendError, sendServerError } = require("../utils/apiResponse");
 
 // ── Helper: query content by category (+ optional subject/topic) ──
-const getContent = async (category, filter = {}) => {
-  return Content.find({ category, isActive: true, ...filter })
+// Always scoped to what this student may see: their own institution's
+// content, either shared with every batch or targeted at their batch or
+// at them personally.
+const getContent = async (req, category, filter = {}) => {
+  return Content.find({ category, isActive: true, ...filter, ...studentContentScope(req) })
     .sort({ sortOrder: 1, createdAt: 1 })
     .lean()
     .then((docs) => docs.map((d) => d.payload));
 };
 
 // GET /api/subjects/learning-hub
+// Built from the student's own records (subjects, due revisions, weak
+// topics) plus their institution's published content — nothing invented.
+const daysAgoLabel = (date) => {
+  if (!date) return "Not yet";
+  const days = Math.floor((Date.now() - new Date(date).getTime()) / (24 * 60 * 60 * 1000));
+  return days <= 0 ? "Today" : days === 1 ? "Yesterday" : `${days} days ago`;
+};
+
 const getLearningHub = async (req, res) => {
   try {
-    const [continueLearning, recommendedForYou, revisionBoost, practiceNow, quickResources] =
-      await Promise.all([
-        getContent("learning_hub", { topic: "continueLearning" }),
-        getContent("learning_hub", { topic: "recommendedForYou" }),
-        getContent("learning_hub", { topic: "revisionBoost" }),
-        getContent("learning_hub", { topic: "practiceNow" }),
-        getContent("learning_hub", { topic: "quickResources" }),
-      ]);
+    const studentId = req.user._id;
+    const today = new Date().toISOString().split("T")[0];
+    const [subjects, dueRevisions, weakTopics, curated, resources] = await Promise.all([
+      Subject.find({ studentId }).sort({ lastStudied: -1, mastery: 1 }).limit(8).lean(),
+      RevisionItem.find({ studentId, isCompleted: false, dueDate: { $lte: today } }).sort({ dueDate: 1 }).limit(8).lean(),
+      WeakTopic.find({ studentId, isResolved: false }).sort({ frequency: -1, accuracy: 1 }).limit(8).lean(),
+      getContent(req, "learning_hub", { topic: "recommendedForYou" }),
+      Content.find({ category: { $in: ["note", "video", "resource_pdf", "resource_link"] }, isActive: true, ...studentContentScope(req) })
+        .sort({ createdAt: -1 }).limit(8).lean(),
+    ]);
+
+    const continueLearning = subjects.map((s) => ({
+      id: String(s._id),
+      title: s.currentFocus || s.chapter || s.name,
+      subject: s.name,
+      progress: s.mastery || 0,
+      lastTopic: s.weakClusters?.[0] || s.currentFocus || "—",
+      timeLeft: s.lastStudied ? `studied ${daysAgoLabel(s.lastStudied).toLowerCase()}` : "not started",
+    }));
+
+    const accuracyByTopic = new Map(weakTopics.map((w) => [`${w.subjectName}::${w.topic}`, w.accuracy]));
+    const revisionBoost = dueRevisions.map((r) => {
+      const overdueDays = Math.floor((Date.now() - new Date(`${r.dueDate}T00:00:00Z`).getTime()) / (24 * 60 * 60 * 1000));
+      return {
+        id: String(r._id),
+        title: r.topic,
+        subject: r.subjectName,
+        urgency: r.priority === "high" || overdueDays >= 3 ? "High" : r.priority === "medium" || overdueDays >= 1 ? "Medium" : "Low",
+        accuracy: accuracyByTopic.get(`${r.subjectName}::${r.topic}`) ?? null,
+        lastStudied: r.completedAt ? daysAgoLabel(r.completedAt) : overdueDays > 0 ? `due ${overdueDays} day(s) ago` : "due today",
+      };
+    });
+
+    const practiceNow = weakTopics.map((w) => ({
+      id: String(w._id),
+      title: w.topic,
+      subject: w.subjectName,
+      accuracy: w.accuracy,
+      difficulty: w.severity === "critical" ? "Advanced" : w.severity === "moderate" ? "Intermediate" : "Beginner",
+      questions: 10,
+    }));
+
+    const quickResources = resources.map((c) => ({
+      id: String(c._id),
+      title: c.payload?.title || c.topic || `${c.category} resource`,
+      subject: c.subjectName || "General",
+      type: c.category === "video" ? "Video" : c.category === "resource_link" ? "Link" : "Notes",
+      url: c.payload?.url || null,
+      duration: c.payload?.duration || c.subjectName || "",
+      size: c.payload?.size || "",
+    }));
+
+    // Rule-based next step from the same real data, most urgent first.
+    const weakestSubject = [...subjects].sort((a, b) => (a.mastery || 0) - (b.mastery || 0))[0];
+    const suggestion = revisionBoost[0]
+      ? { title: `Revise ${revisionBoost[0].title}`, subtitle: revisionBoost[0].subject, reason: `This revision is ${revisionBoost[0].lastStudied}. Reviewing on schedule keeps it from fading.`, action: "Start revision", target: "revision-plan" }
+      : practiceNow[0]
+        ? { title: `Practice ${practiceNow[0].title}`, subtitle: practiceNow[0].subject, reason: `Your recent tests flagged this topic ${weakTopics[0].frequency} time(s) at ${weakTopics[0].accuracy}% accuracy.`, action: "Practice now", target: "tests-guidelines" }
+        : weakestSubject
+          ? { title: `Continue ${weakestSubject.name}`, subtitle: `Mastery ${weakestSubject.mastery || 0}%`, reason: "This is your lowest-mastery subject right now.", action: "Continue", target: "my-subjects" }
+          : { title: "Take your first test", subtitle: "Build your learning profile", reason: "Once you submit a test, your weak topics and suggestions appear here.", action: "Go to tests", target: "tests-guidelines" };
 
     return sendSuccess(res, 200, "Learning hub data", {
+      suggestion,
       continueLearning,
-      recommendedForYou,
+      recommendedForYou: curated,
       revisionBoost,
       practiceNow,
       quickResources,
     });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -45,7 +111,7 @@ const getAIRecommendations = async (req, res) => {
       isResolved: false,
     }).sort({ frequency: -1 }).limit(3);
 
-    const recommendations = await getContent("ai_recommendation");
+    const recommendations = await getContent(req, "ai_recommendation");
 
     // Assign real priorities based on weak topics
     const enriched = recommendations.map((r, i) => ({
@@ -55,7 +121,7 @@ const getAIRecommendations = async (req, res) => {
 
     return sendSuccess(res, 200, "AI recommendations", { recommendations: enriched });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -63,12 +129,12 @@ const getAIRecommendations = async (req, res) => {
 const getDividedLearnContent = async (req, res) => {
   try {
     const [videoLectures, notesResources] = await Promise.all([
-      getContent("video"),
-      getContent("note"),
+      getContent(req, "video"),
+      getContent(req, "note"),
     ]);
     return sendSuccess(res, 200, "Divided learn content", { videoLectures, notesResources });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -77,15 +143,15 @@ const getEnterpriseTopicContent = async (req, res) => {
   try {
     const topic = decodeURIComponent(req.params.topic);
     const [videoLectures, studyMaterials] = await Promise.all([
-      getContent("topic_video", { topic }),
-      getContent("topic_note", { topic }),
+      getContent(req, "topic_video", { topic }),
+      getContent(req, "topic_note", { topic }),
     ]);
     return sendSuccess(res, 200, "Topic content", {
       videoLectures: videoLectures.map((v) => ({ ...v, completed: false })),
       studyMaterials,
     });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -94,12 +160,12 @@ const getTopicResources = async (req, res) => {
   try {
     const topic = decodeURIComponent(req.params.topicTitle);
     const [videoResources, noteResources] = await Promise.all([
-      getContent("topic_video", { topic }),
-      getContent("topic_note", { topic }),
+      getContent(req, "topic_video", { topic }),
+      getContent(req, "topic_note", { topic }),
     ]);
     return sendSuccess(res, 200, "Topic resources", { videoResources, noteResources });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -108,13 +174,13 @@ const getResourceViewer = async (req, res) => {
   try {
     const [formulaData, conceptData, diagramData, mistakeData, strategyData, quickFactsRaw, keyEquationsRaw] =
       await Promise.all([
-        getContent("formula"),
-        getContent("concept"),
-        getContent("diagram"),
-        getContent("mistake"),
-        getContent("strategy"),
-        getContent("quick_fact"),
-        getContent("key_equation"),
+        getContent(req, "formula"),
+        getContent(req, "concept"),
+        getContent(req, "diagram"),
+        getContent(req, "mistake"),
+        getContent(req, "strategy"),
+        getContent(req, "quick_fact"),
+        getContent(req, "key_equation"),
       ]);
 
     return sendSuccess(res, 200, "Resource viewer content", {
@@ -127,7 +193,7 @@ const getResourceViewer = async (req, res) => {
       keyEquations: keyEquationsRaw.map((q) => q.text || q),
     });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -135,26 +201,26 @@ const getResourceViewer = async (req, res) => {
 const getVideoPlayerSupport = async (req, res) => {
   try {
     const [discussionThreads, transcript] = await Promise.all([
-      getContent("discussion"),
-      getContent("transcript"),
+      getContent(req, "discussion"),
+      getContent(req, "transcript"),
     ]);
     return sendSuccess(res, 200, "Video player support", { discussionThreads, transcript });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
 // GET /api/subjects/notes-resources/content
 const getNotesResourcesContent = async (req, res) => {
   try {
-    const notesSectionsRaw = await getContent("notes_section");
+    const notesSectionsRaw = await getContent(req, "notes_section");
     const [videos, pdfs, practice, links] = await Promise.all([
-      getContent("resource_video"),
-      getContent("resource_pdf"),
-      getContent("resource_practice"),
-      getContent("resource_link"),
+      getContent(req, "resource_video"),
+      getContent(req, "resource_pdf"),
+      getContent(req, "resource_practice"),
+      getContent(req, "resource_link"),
     ]);
-    const relatedTopicsRaw = await getContent("related_topic");
+    const relatedTopicsRaw = await getContent(req, "related_topic");
 
     return sendSuccess(res, 200, "Notes resources content", {
       notesSections: notesSectionsRaw,
@@ -162,7 +228,7 @@ const getNotesResourcesContent = async (req, res) => {
       relatedTopics: relatedTopicsRaw.map((r) => r.title || r),
     });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -218,31 +284,31 @@ const getRevisionPlannerContent = async (req, res) => {
       calendarEvents,
     });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
 // GET /api/subjects/learning-path
 const getLearningPath = async (req, res) => {
   try {
-    const modules = await getContent("learning_path");
-    const aiInsightRaw = await getContent("ai_insight");
+    const modules = await getContent(req, "learning_path");
+    const aiInsightRaw = await getContent(req, "ai_insight");
     const aiInsight = aiInsightRaw[0] || { message: "Keep going!", type: "info" };
     return sendSuccess(res, 200, "Learning path", { modules, aiInsight });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
 // GET /api/subjects/analytics-view
 const getAnalyticsView = async (req, res) => {
   try {
-    const snapshotRaw = await getContent("analytics_snapshot");
-    const topics = await getContent("analytics_heatmap_topic");
+    const snapshotRaw = await getContent(req, "analytics_snapshot");
+    const topics = await getContent(req, "analytics_heatmap_topic");
     const snapshot = snapshotRaw[0] || {};
     return sendSuccess(res, 200, "Analytics view", { snapshot, topics });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -251,12 +317,12 @@ const getTestAnalyticsResources = async (req, res) => {
   try {
     const topic = decodeURIComponent(req.params.topic);
     const [videos, notes] = await Promise.all([
-      getContent("test_analytics_video", { topic }),
-      getContent("test_analytics_note", { topic }),
+      getContent(req, "test_analytics_video", { topic }),
+      getContent(req, "test_analytics_note", { topic }),
     ]);
     return sendSuccess(res, 200, "Test analytics resources", { videos, notes });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 

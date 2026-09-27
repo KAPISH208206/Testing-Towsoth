@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { Calendar, Clock, Users, BookOpen, Download, Plus, X } from 'lucide-react';
 import { TimetableEntry } from '../../data/entities';
 import { DAYS, useTimetableManagementData } from '../../hooks/useTimetableManagementData';
+import { toCsv } from '../../../services/csv';
+import { useEscapeKey } from '../../hooks/useEscapeKey';
 
 export function TimetableManagement() {
   const {
@@ -35,6 +37,7 @@ export function TimetableManagement() {
   const [isCreatingSlot, setIsCreatingSlot] = useState(false);
 
   const [addEntryTarget, setAddEntryTarget] = useState<{ day: string; timeSlotId: string } | null>(null);
+  useEscapeKey(addEntryTarget !== null, () => setAddEntryTarget(null));
   const [entrySubjectAssignmentId, setEntrySubjectAssignmentId] = useState('');
   const [entryRoom, setEntryRoom] = useState('');
   const [isSavingEntry, setIsSavingEntry] = useState(false);
@@ -100,7 +103,7 @@ export function TimetableManagement() {
       const faculty = data.getFacultyById(entry.facultyId);
       return [entry.dayOfWeek, slot ? `${slot.name} (${slot.startTime}-${slot.endTime})` : '', subject?.name || '', faculty?.name || '', entry.room || ''];
     });
-    const csv = [headers, ...rows].map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const csv = toCsv([headers, ...rows]);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');

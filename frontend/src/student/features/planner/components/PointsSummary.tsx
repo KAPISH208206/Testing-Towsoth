@@ -1,36 +1,15 @@
 import { TrendingUp, Award } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { getTodayPoints, getWeeklyPoints } from '@/features/planner/services';
-import type { DailyPoints } from '@/services/plannerService';
+import { usePlannerSummary } from '@/features/planner/hooks/usePlanner';
 
 export function PointsSummary() {
-  const [todayData, setTodayData] = useState<DailyPoints | null>(null);
-  const [weeklyData, setWeeklyData] = useState<{ total: number; average: number; days: DailyPoints[] }>({
-    total: 0,
-    average: 0,
-    days: [],
-  });
-
-  // Refresh data periodically
-  useEffect(() => {
-    const loadData = async () => {
-      const [today, weekly] = await Promise.all([getTodayPoints(), getWeeklyPoints()]);
-      setTodayData(today);
-      setWeeklyData(weekly);
-    };
-
-    loadData();
-
-    const interval = setInterval(() => {
-      loadData();
-    }, 1000);
-
-    return () => clearInterval(interval);
-  }, []);
-
-  const todayPoints = todayData?.points || 0;
-  const weeklyTotal = weeklyData.total;
-  const weeklyAvg = weeklyData.average;
+  // Was polling two endpoints every second; now cached, refreshed on
+  // focus / task changes / once a minute.
+  const { todayPoints: todayQuery, weeklyPoints: weeklyQuery } = usePlannerSummary();
+  const todayData = todayQuery.data ?? null;
+  const todayPoints = todayData?.totalPoints ?? 0;
+  const weeklyTotal = weeklyQuery.data?.total ?? 0;
+  const weeklyAvg = weeklyQuery.data?.average ?? 0;
+  const activeDays = weeklyQuery.data?.days.filter((d) => d.totalPoints > 0).length ?? 0;
 
   return (
     <div className="grid grid-cols-2 gap-4">
@@ -67,7 +46,7 @@ export function PointsSummary() {
           </div>
         </div>
         <div className="text-xs text-slate-600">
-          Avg {weeklyAvg} pts/day — consistency is improving
+          Avg {weeklyAvg} pts/day · active {activeDays} of the last 7 days
         </div>
       </div>
     </div>

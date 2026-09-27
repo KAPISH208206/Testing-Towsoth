@@ -1,9 +1,11 @@
-import { Bell, User, AlertTriangle, Search, ChevronDown, LogOut, Shield, KeyRound, Activity } from "lucide-react";
+import { Bell, User, AlertTriangle, Search, ChevronDown, LogOut, Shield, KeyRound, Activity, Building2 } from "lucide-react";
 import { OwlLogo } from "./OwlLogo";
 import { useApp } from "../contexts/AppContext";
 import { useSession } from "../../auth/SessionContext";
-import { useEffect, useState } from "react";
-import { api } from "../services/apiClient";
+import { ChangePasswordDialog } from "../../auth/ChangePasswordDialog";
+import { useEffect, useMemo, useState } from "react";
+import { api, superAdminApi } from "../services/apiClient";
+import type { AppSectionId } from "../types/navigation";
 
 interface NotificationItem {
   id: string;
@@ -17,12 +19,16 @@ interface NotificationItem {
 interface ApiResponse<T> { success: boolean; data: T; }
 
 interface TopBarProps {
-  systemStatus: "operational" | "warning" | "critical";
+  onNavigate: (section: AppSectionId) => void;
 }
 
-export function TopBar({ systemStatus }: TopBarProps) {
-  const { currentUser, environment, addToast } = useApp();
-  const { logout } = useSession();
+interface SystemStatus { isFrozen: boolean; isKilled: boolean; database: string }
+
+export function TopBar({ onNavigate }: TopBarProps) {
+  const { environment, institutions, users } = useApp();
+  const { session, logout } = useSession();
+  const [showChangePassword, setShowChangePassword] = useState(false);
+  const [status, setStatus] = useState<SystemStatus | null>(null);
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -46,6 +52,38 @@ export function TopBar({ systemStatus }: TopBarProps) {
     };
   }, []);
 
+  // Real platform state (the same flags protect() enforces), refreshed every minute.
+  useEffect(() => {
+    let cancelled = false;
+    const load = () => superAdminApi.get<ApiResponse<SystemStatus>>("/system/status")
+      .then((res) => { if (!cancelled) setStatus(res.data); })
+      .catch(() => { if (!cancelled) setStatus(null); });
+    load();
+    const timer = setInterval(load, 60_000);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, []);
+
+  const systemStatus: "operational" | "warning" | "critical" | "unknown" = !status
+    ? "unknown"
+    : status.isKilled || status.database !== "connected"
+      ? "critical"
+      : status.isFrozen ? "warning" : "operational";
+
+  // Global search across the platform data already loaded by AppContext.
+  const searchResults = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (q.length < 2) return [];
+    const inst = institutions
+      .filter((i) => i.name.toLowerCase().includes(q) || (i.adminEmail || "").toLowerCase().includes(q))
+      .slice(0, 5)
+      .map((i) => ({ key: "i-" + i.id, label: i.name, sub: "Institution · " + i.status, section: "institutions" as AppSectionId }));
+    const usr = users
+      .filter((u) => u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q))
+      .slice(0, 6)
+      .map((u) => ({ key: "u-" + u.id, label: u.name, sub: u.role.replace("_", " ") + " · " + u.email, section: "users" as AppSectionId }));
+    return [...inst, ...usr];
+  }, [searchQuery, institutions, users]);
+
   const markNotificationRead = async (id: string) => {
     setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, readAt: new Date().toISOString() } : n)));
     setUnreadCount((prev) => Math.max(0, prev - 1));
@@ -60,31 +98,24 @@ export function TopBar({ systemStatus }: TopBarProps) {
     operational: "bg-emerald-600",
     warning: "bg-amber-600",
     critical: "bg-red-600",
+    unknown: "bg-gray-400",
   };
 
   const statusText = {
-    operational: "All Systems Operational",
-    warning: "System Warning",
-    critical: "Critical Alert",
+    operational: "All systems operational",
+    warning: "Read-only mode (platform frozen)",
+    critical: status?.isKilled ? "Kill switch active" : "Database disconnected",
+    unknown: "Status unavailable",
   };
 
   const handleLogout = () => {
-    addToast({
-      type: "info",
-      title: "Logged Out",
-      message: "You have been logged out successfully.",
-    });
     setShowProfileMenu(false);
     logout();
   };
 
-  const handleProfileAction = (action: string) => {
-    addToast({
-      type: "info",
-      title: "Action Triggered",
-      message: `${action} functionality will be implemented.`,
-    });
+  const goTo = (section: AppSectionId) => {
     setShowProfileMenu(false);
+    onNavigate(section);
   };
 
   return (
@@ -108,11 +139,11 @@ export function TopBar({ systemStatus }: TopBarProps) {
           {environment}
         </div>
 
-        {/* System Status */}
-        <div className="flex items-center gap-2">
+        {/* System Status (live) */}
+        <button onClick={() => onNavigate("emergency")} title="Open Emergency Controls" className="flex items-center gap-2 hover:opacity-80">
           <div className={`w-1.5 h-1.5 rounded-full ${statusColors[systemStatus]}`} />
           <span className="text-[12px] text-[#6b7280]">{statusText[systemStatus]}</span>
-        </div>
+        </button>
       </div>
 
       {/* Center: Global Search */}
@@ -121,11 +152,34 @@ export function TopBar({ systemStatus }: TopBarProps) {
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#9ca3af]" />
           <input
             type="text"
-            placeholder="Search institutions, users, or resources..."
+            placeholder="Search institutions or users..."
+            aria-label="Search institutions or users"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Escape") setSearchQuery(""); }}
             className="w-full bg-[#f5f6f8] border border-transparent rounded pl-9 pr-3 py-1.5 text-[12px] text-[#1f2937] placeholder:text-[#9ca3af] focus:outline-none focus:bg-white focus:border-[#1e40af] focus:ring-1 focus:ring-[#1e40af] transition-colors"
           />
+          {searchQuery.trim().length >= 2 && (
+            <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-[#d8dce2] rounded shadow-lg max-h-80 overflow-y-auto z-50">
+              {searchResults.length === 0 ? (
+                <div className="p-3 text-[12px] text-[#9ca3af]">No institutions or users match "{searchQuery.trim()}".</div>
+              ) : (
+                searchResults.map((r) => (
+                  <button
+                    key={r.key}
+                    onClick={() => { setSearchQuery(""); onNavigate(r.section); }}
+                    className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-[#f5f6f8] transition-colors"
+                  >
+                    {r.section === "institutions" ? <Building2 className="w-3.5 h-3.5 text-[#6b7280] shrink-0" /> : <User className="w-3.5 h-3.5 text-[#6b7280] shrink-0" />}
+                    <span className="min-w-0">
+                      <span className="block text-[12px] text-[#1f2937] truncate">{r.label}</span>
+                      <span className="block text-[11px] text-[#6b7280] truncate capitalize">{r.sub}</span>
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -194,10 +248,12 @@ export function TopBar({ systemStatus }: TopBarProps) {
           )}
         </div>
 
-        {/* Alert Icon */}
-        <button className="p-2 hover:bg-[#f5f6f8] rounded transition-colors">
-          <AlertTriangle className="w-4 h-4 text-amber-600" />
-        </button>
+        {/* Emergency indicator — only when a real emergency control is active */}
+        {(status?.isFrozen || status?.isKilled) && (
+          <button onClick={() => onNavigate("emergency")} title={statusText[systemStatus]} aria-label="Emergency controls active" className="p-2 hover:bg-[#f5f6f8] rounded transition-colors">
+            <AlertTriangle className={`w-4 h-4 ${status?.isKilled ? "text-red-600" : "text-amber-600"}`} />
+          </button>
+        )}
 
         {/* Profile Dropdown */}
         <div className="relative">
@@ -212,7 +268,7 @@ export function TopBar({ systemStatus }: TopBarProps) {
               <User className="w-3.5 h-3.5 text-white" />
             </div>
             <div className="flex flex-col items-start">
-              <span className="text-[12px] text-[#1f2937] font-medium leading-tight">{currentUser.split('@')[0]}</span>
+              <span className="text-[12px] text-[#1f2937] font-medium leading-tight">{session.name}</span>
               <span className="text-[11px] text-[#6b7280] leading-tight">Super Admin</span>
             </div>
             <ChevronDown className="w-3.5 h-3.5 text-[#6b7280]" />
@@ -222,21 +278,13 @@ export function TopBar({ systemStatus }: TopBarProps) {
           {showProfileMenu && (
             <div className="absolute right-0 top-full mt-2 w-56 bg-white border border-[#d8dce2] rounded shadow-lg">
               <div className="p-3 border-b border-[#e8eaed]">
-                <div className="text-[12px] text-[#1f2937] font-medium mb-0.5">{currentUser}</div>
+                <div className="text-[12px] text-[#1f2937] font-medium mb-0.5 break-all">{session.email}</div>
                 <div className="text-[11px] text-[#6b7280]">Platform Administrator</div>
               </div>
               
               <div className="py-1">
-                <button 
-                  onClick={() => handleProfileAction("View Profile")}
-                  className="w-full flex items-center gap-2 px-3 py-2 text-[12px] text-[#1f2937] hover:bg-[#f5f6f8] transition-colors text-left"
-                >
-                  <User className="w-3.5 h-3.5 text-[#6b7280]" />
-                  View Profile
-                </button>
-                
-                <button 
-                  onClick={() => handleProfileAction("Change Password")}
+                <button
+                  onClick={() => { setShowProfileMenu(false); setShowChangePassword(true); }}
                   className="w-full flex items-center gap-2 px-3 py-2 text-[12px] text-[#1f2937] hover:bg-[#f5f6f8] transition-colors text-left"
                 >
                   <KeyRound className="w-3.5 h-3.5 text-[#6b7280]" />
@@ -244,7 +292,7 @@ export function TopBar({ systemStatus }: TopBarProps) {
                 </button>
 
                 <button 
-                  onClick={() => handleProfileAction("View Audit Activity")}
+                  onClick={() => goTo("logs")}
                   className="w-full flex items-center gap-2 px-3 py-2 text-[12px] text-[#1f2937] hover:bg-[#f5f6f8] transition-colors text-left"
                 >
                   <Activity className="w-3.5 h-3.5 text-[#6b7280]" />
@@ -252,11 +300,11 @@ export function TopBar({ systemStatus }: TopBarProps) {
                 </button>
 
                 <button 
-                  onClick={() => handleProfileAction("Security Settings")}
+                  onClick={() => goTo("security")}
                   className="w-full flex items-center gap-2 px-3 py-2 text-[12px] text-[#1f2937] hover:bg-[#f5f6f8] transition-colors text-left"
                 >
                   <Shield className="w-3.5 h-3.5 text-[#6b7280]" />
-                  Security Settings
+                  Active Sessions
                 </button>
               </div>
 
@@ -273,6 +321,8 @@ export function TopBar({ systemStatus }: TopBarProps) {
           )}
         </div>
       </div>
+
+      <ChangePasswordDialog open={showChangePassword} onClose={() => setShowChangePassword(false)} />
 
       {/* Click Outside to Close Dropdowns */}
       {(showProfileMenu || showNotifications) && (

@@ -1,9 +1,12 @@
-import { Bell, ChevronDown, LogOut, Menu, Settings } from 'lucide-react';
+import { Bell, ChevronDown, KeyRound, LogOut, Menu, Settings } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { InstitutionLogo } from '../branding/InstitutionLogo';
 import { CommandPalette } from '../navigation/CommandPalette';
 import { useSession } from '../../../auth/SessionContext';
+import { ChangePasswordDialog } from '../../../auth/ChangePasswordDialog';
 import { api } from '../../services/apiClient';
+import { useData } from '../../contexts/DataContext';
+import { useEscapeKey } from '../../hooks/useEscapeKey';
 
 interface NotificationItem {
   id: string;
@@ -24,9 +27,14 @@ interface TopbarProps {
 export function Topbar({ onNavigate, onToggleMobileSidebar }: TopbarProps) {
   const [profileOpen, setProfileOpen] = useState(false);
   const [notificationOpen, setNotificationOpen] = useState(false);
+  useEscapeKey(profileOpen || notificationOpen, () => { setProfileOpen(false); setNotificationOpen(false); });
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
-  const { logout } = useSession();
+  const { session, logout } = useSession();
+  const { institution } = useData();
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
+  const initials = session.name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join('') || 'A';
+  const roleLabel = session.role === 'super_admin' ? 'Super Admin' : session.institutionName ? `${session.institutionName} Admin` : 'Institution Admin';
 
   useEffect(() => {
     let cancelled = false;
@@ -90,10 +98,12 @@ export function Topbar({ onNavigate, onToggleMobileSidebar }: TopbarProps) {
 
         <div className="h-5 w-px bg-[#e5e7eb] hidden md:block" />
 
-        <div className="items-center gap-2 hidden md:flex">
-          <span className="text-[11px] text-[#9ca3af]">Academic Session</span>
-          <span className="text-[12px] text-[#374151] px-2 py-0.5 bg-[#f9fafb] border border-[#e5e7eb]">2024-2025</span>
-        </div>
+        {institution.academicSession && (
+          <div className="items-center gap-2 hidden md:flex">
+            <span className="text-[11px] text-[#9ca3af]">Academic Session</span>
+            <span className="text-[12px] text-[#374151] px-2 py-0.5 bg-[#f9fafb] border border-[#e5e7eb]">{institution.academicSession}</span>
+          </div>
+        )}
       </div>
 
       <div className="flex items-center gap-4 lg:gap-6">
@@ -169,11 +179,11 @@ export function Topbar({ onNavigate, onToggleMobileSidebar }: TopbarProps) {
             className="flex items-center gap-2.5 py-1 px-2 -mx-2 hover:bg-[#f9fafb] transition-colors group"
           >
             <div className="w-8 h-8 rounded-full bg-[#374151] flex items-center justify-center">
-              <span className="text-white text-[12px]">AR</span>
+              <span className="text-white text-[12px]">{initials}</span>
             </div>
             <div className="text-left hidden sm:block">
-              <p className="text-[13px] text-[#111827] group-hover:text-[#000000] transition-colors">Admin Raj</p>
-              <p className="text-[11px] text-[#6b7280]">Institution Admin</p>
+              <p className="text-[13px] text-[#111827] group-hover:text-[#000000] transition-colors">{session.name}</p>
+              <p className="text-[11px] text-[#6b7280] max-w-[180px] truncate">{roleLabel}</p>
             </div>
             <ChevronDown className={`w-3.5 h-3.5 text-[#9ca3af] transition-transform ${profileOpen ? 'rotate-180' : ''}`} />
           </button>
@@ -183,16 +193,19 @@ export function Topbar({ onNavigate, onToggleMobileSidebar }: TopbarProps) {
               <div className="fixed inset-0 z-40" onClick={() => setProfileOpen(false)} />
               <div className="absolute right-0 top-full mt-2 w-56 bg-white border border-[#e5e7eb] shadow-lg z-50">
                 <div className="py-2">
-                  <button type="button" className="w-full px-4 py-2.5 text-left hover:bg-[#f9fafb] flex items-center gap-3 transition-all group">
+                  <div className="px-4 pb-2 mb-1 border-b border-[#f3f4f6]">
+                    <p className="text-[12px] text-[#6b7280] truncate">{session.email}</p>
+                  </div>
+                  <button type="button" onClick={() => { setProfileOpen(false); onNavigate('system'); }} className="w-full px-4 py-2.5 text-left hover:bg-[#f9fafb] flex items-center gap-3 transition-all group">
                     <Settings className="w-4 h-4 text-[#9ca3af] group-hover:text-[var(--brand-primary)] transition-colors" />
                     <span className="text-[13px] font-normal text-[#374151] group-hover:text-[var(--brand-primary)] group-hover:font-semibold transition-all">
-                      Admin Settings
+                      System Settings
                     </span>
                   </button>
-                  <button type="button" className="w-full px-4 py-2.5 text-left hover:bg-[#f9fafb] flex items-center gap-3 transition-all group">
-                    <Settings className="w-4 h-4 text-[#9ca3af] group-hover:text-[var(--brand-primary)] transition-colors" />
+                  <button type="button" onClick={() => { setProfileOpen(false); setChangePasswordOpen(true); }} className="w-full px-4 py-2.5 text-left hover:bg-[#f9fafb] flex items-center gap-3 transition-all group">
+                    <KeyRound className="w-4 h-4 text-[#9ca3af] group-hover:text-[var(--brand-primary)] transition-colors" />
                     <span className="text-[13px] font-normal text-[#374151] group-hover:text-[var(--brand-primary)] group-hover:font-semibold transition-all">
-                      Security
+                      Change Password
                     </span>
                   </button>
                 </div>
@@ -209,6 +222,7 @@ export function Topbar({ onNavigate, onToggleMobileSidebar }: TopbarProps) {
           ) : null}
         </div>
       </div>
+      <ChangePasswordDialog open={changePasswordOpen} onClose={() => setChangePasswordOpen(false)} />
     </header>
   );
 }

@@ -34,7 +34,7 @@ export interface FacultyStats {
 export interface StudentSummaryStats {
   totalStudents: number;
   activeStudents: number;
-  averageAttendance: number;
-  averageGpa: number;
+  averageAttendance: number | null;
+  averageGpa: number | null;
   atRiskStudents: number;
 }

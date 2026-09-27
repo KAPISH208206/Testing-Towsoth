@@ -4,15 +4,12 @@ const Student = require("../models/Student");
 const Batch = require("../models/Batch");
 const Stream = require("../models/Stream");
 const Institution = require("../models/Institution");
-const UnifiedRefreshToken = require("../models/UnifiedRefreshToken");
-const { sendJoiningLinkEmail } = require("../utils/emailService");
-const { sendSuccess, sendError } = require("../utils/apiResponse");
+const { sendJoiningLinkEmail, appUrl } = require("../utils/emailService");
+const { findAccountByEmail } = require("../utils/accounts");
+const { validatePassword } = require("../utils/passwordPolicy");
+const { issueSession } = require("../utils/session");
+const { sendSuccess, sendError, sendServerError } = require("../utils/apiResponse");
 const { recordAudit } = require("../utils/auditLogger");
-const {
-  generateAccessToken,
-  generateRefreshToken,
-  getRefreshTokenExpiry,
-} = require("../utils/jwtHelper");
 const { withInstitution, sameInstitution } = require("../utils/institutionScope");
 
 const RAW_TOKEN_BYTES = 32;
@@ -71,12 +68,10 @@ const createJoiningLink = async (req, res) => {
     if (existingStudent) {
       return sendError(res, 409, `Roll number "${normalizedRollNo}" already exists in this batch.`);
     }
-    if (normalizedEmail) {
-      const existingByEmail = await Student.findOne({ email: normalizedEmail });
-      if (existingByEmail) {
-        return sendError(res, 409, `A student with email "${normalizedEmail}" already exists.`);
-      }
+    if (normalizedEmail && (await findAccountByEmail(normalizedEmail))) {
+      return sendError(res, 409, `An account with email "${normalizedEmail}" already exists.`);
     }
+    if (batch.streamId !== streamId) return sendError(res, 400, "The selected batch does not belong to the selected stream.");
 
     // Invalidate any still-live link for the same student so only one
     // working link ever exists at a time (avoids a stale copy floating
@@ -115,7 +110,7 @@ const createJoiningLink = async (req, res) => {
 
     return sendSuccess(res, 201, "Joining link generated", { joiningLink: toLinkPayload(link, rawToken) });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -134,7 +129,7 @@ const listJoiningLinks = async (req, res) => {
     });
     return sendSuccess(res, 200, "Joining links fetched", { joiningLinks: shaped });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -159,7 +154,7 @@ const revokeJoiningLink = async (req, res) => {
 
     return sendSuccess(res, 200, "Joining link revoked", { joiningLink: toId(link) });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -212,7 +207,7 @@ const validateJoiningLinkPublic = async (req, res) => {
       expiresAt: link.expiresAt,
     });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -237,6 +232,9 @@ const submitJoining = async (req, res) => {
       guardianPhone,
       previousQualification,
     } = req.body;
+    const policyError = validatePassword(password);
+    if (policyError) return sendError(res, 400, policyError);
+
     const { link, reason } = await findLiveLink(req.params.token);
     if (!link) {
       const status = reason === "not_found" ? 404 : 410;
@@ -264,8 +262,7 @@ const submitJoining = async (req, res) => {
     // another route (or another tab) since the link was created.
     const existingByRoll = await Student.findOne({ rollNo: link.rollNo, batchId: link.batchId });
     if (existingByRoll) return sendError(res, 409, `Roll number "${link.rollNo}" already exists in this batch.`);
-    const existingByEmail = await Student.findOne({ email: finalEmail });
-    if (existingByEmail) return sendError(res, 409, `A student with email "${finalEmail}" already exists.`);
+    if (await findAccountByEmail(finalEmail)) return sendError(res, 409, `An account with email "${finalEmail}" already exists.`);
 
     const student = await Student.create({
       name: link.name,
@@ -294,6 +291,8 @@ const submitJoining = async (req, res) => {
 
     await recordAudit({
       req,
+      actor: { id: student._id, name: student.name, role: "student" },
+      institutionId: link.institutionId,
       action: "student.self_joined",
       resource: "Student",
       resourceId: student._id,
@@ -302,26 +301,9 @@ const submitJoining = async (req, res) => {
 
     // Auto-login — same token shape/flow as POST /api/auth/login — so the
     // frontend can drop the student straight into their dashboard.
-    const accessToken = generateAccessToken(student._id, "student");
-    const refreshToken = generateRefreshToken(student._id, "student");
-    await UnifiedRefreshToken.create({
-      userId: student._id,
-      role: "student",
-      token: refreshToken,
-      expiresAt: getRefreshTokenExpiry(),
-      ipAddress: req.ip || null,
-      userAgent: req.headers["user-agent"] || null,
-    });
+    const accessToken = await issueSession(req, res, student._id, "student");
     student.lastLoginAt = new Date();
     await student.save({ validateBeforeSave: false });
-
-    const isProd = process.env.NODE_ENV === "production";
-    res.cookie("refreshToken", refreshToken, {
-      httpOnly: true,
-      secure: isProd,
-      sameSite: isProd ? "none" : "lax",
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-    });
 
     return sendSuccess(res, 201, "Enrollment complete", {
       accessToken,
@@ -335,13 +317,14 @@ const submitJoining = async (req, res) => {
         stream: student.stream,
         targetRank: student.targetRank,
         focusModeEnabled: student.focusModeEnabled,
+        mustChangePassword: false,
       },
     });
   } catch (err) {
     if (err.code === 11000) {
       return sendError(res, 409, "An account with these details already exists.");
     }
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -364,8 +347,7 @@ const sendJoiningLinkEmailAction = async (req, res) => {
     if (link.expiresAt < new Date()) return sendError(res, 400, "This link has expired. Please regenerate it first.");
     if (!link.email) return sendError(res, 400, "No email address is on file for this student.");
 
-    const origin = (process.env.CLIENT_ORIGIN || "http://localhost:3000").split(",")[0].trim();
-    const joiningUrl = `${origin}/join/${token}`;
+    const joiningUrl = `${appUrl()}/join/${token}`;
 
     const result = await sendJoiningLinkEmail({
       name: link.name,
@@ -386,7 +368,7 @@ const sendJoiningLinkEmailAction = async (req, res) => {
 
     return sendSuccess(res, 200, `Joining link sent to ${link.email}`, {});
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 

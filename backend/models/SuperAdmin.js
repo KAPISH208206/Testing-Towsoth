@@ -9,6 +9,10 @@ const superAdminSchema = new mongoose.Schema({
   avatar: { type: String, default: null },
   isActive: { type: Boolean, default: true },
   lastLoginAt: { type: Date, default: null },
+  // Access tokens issued before this instant are rejected (password change/reset, force logout).
+  sessionsInvalidatedAt: { type: Date, default: null },
+  // Set for admin-issued temporary passwords; cleared on first password change.
+  mustChangePassword: { type: Boolean, default: false },
 }, { timestamps: true });
 
 superAdminSchema.pre("save", async function (next) {

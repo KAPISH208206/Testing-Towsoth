@@ -3,6 +3,7 @@ import { Lock, X, Plus } from "lucide-react";
 import { PanelHeader } from "../../../components/shared/PanelHeader";
 import { ENFORCED_FEATURE_IDS } from "../hooks/usePlansFeatures";
 import type { Plan } from "../../../types/domain";
+import { formatStorageMb } from "../../../utils/formatStorage";
 
 interface PlansFeaturesViewProps {
   plans: Plan[];
@@ -107,7 +108,7 @@ export function PlansFeaturesView({
                 <h3 className="text-[13px] text-[#1f2937] font-medium">{plan.name}</h3>
                 <span className="text-[12px] text-[#6b7280]">${plan.price}/mo</span>
               </div>
-              <div className="text-[12px] text-[#6b7280]">{plan.userLimit} users · {plan.storageLimit}MB</div>
+              <div className="text-[12px] text-[#6b7280]">{plan.userLimit.toLocaleString()} users · {formatStorageMb(plan.storageLimit)}</div>
             </button>
           ))}
         </div>
@@ -201,7 +202,7 @@ export function PlansFeaturesView({
                   </div>
                   <div>
                     <p className="text-[11px] text-[#6b7280] uppercase tracking-wider mb-1">Storage</p>
-                    <p className="text-[20px] text-[#111827]">{selectedPlan.storageLimit}MB</p>
+                    <p className="text-[20px] text-[#111827]">{formatStorageMb(selectedPlan.storageLimit)}</p>
                   </div>
                 </div>
 

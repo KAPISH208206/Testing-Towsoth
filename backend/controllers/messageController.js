@@ -4,7 +4,7 @@ const Faculty = require("../models/Faculty");
 const Admin = require("../models/Admin");
 const SuperAdmin = require("../models/SuperAdmin");
 const { notify } = require("../utils/notify");
-const { sendSuccess, sendError } = require("../utils/apiResponse");
+const { sendSuccess, sendError, sendServerError } = require("../utils/apiResponse");
 
 const ROLE_MODELS = { student: Student, faculty: Faculty, admin: Admin, super_admin: SuperAdmin };
 
@@ -67,7 +67,7 @@ const getThreads = async (req, res) => {
     const threads = await resolveMissingNames(Array.from(threadMap.values()));
     return sendSuccess(res, 200, "Threads fetched", { threads });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -88,18 +88,43 @@ const getThreadMessages = async (req, res) => {
 
     return sendSuccess(res, 200, "Messages fetched", { messages: messages.map(toId) });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
+};
+
+// Who may start a conversation with whom. Everyone except super admin
+// stays inside their own institution; students may contact their
+// institution's faculty and admins (not other students directly).
+const CAN_MESSAGE = {
+  super_admin: ["student", "faculty", "admin", "super_admin"],
+  admin: ["student", "faculty", "admin", "super_admin"],
+  faculty: ["student", "faculty", "admin"],
+  student: ["faculty", "admin"],
 };
 
 const sendMessage = async (req, res) => {
   try {
     const { recipientId, recipientRole, body } = req.body;
-    if (!recipientId || !recipientRole || !body?.trim()) {
+    if (typeof recipientId !== "string" || typeof recipientRole !== "string" || typeof body !== "string" || !body.trim()) {
       return sendError(res, 400, "recipientId, recipientRole, and body are required.");
     }
+    if (body.length > 5000) return sendError(res, 400, "Message is too long (max 5000 characters).");
+
+    const Model = ROLE_MODELS[recipientRole];
+    const recipient = Model ? await Model.findById(recipientId).select("name institutionId isActive") : null;
+    if (!recipient || !recipient.isActive) return sendError(res, 404, "Recipient not found.");
 
     const senderId = req.user._id.toString();
+    if (recipientId === senderId) return sendError(res, 400, "You can't message yourself.");
+
+    // Replying to someone who already wrote to you is always allowed.
+    const isReply = await Message.exists({ senderId: recipientId, recipientId: senderId });
+    if (!isReply && req.userRole !== "super_admin") {
+      const roleAllowed = CAN_MESSAGE[req.userRole]?.includes(recipientRole);
+      const sameInstitution = recipientRole === "super_admin" || (recipient.institutionId ?? null) === (req.user.institutionId ?? null);
+      if (!roleAllowed || !sameInstitution) return sendError(res, 403, "You can't message this person.");
+    }
+
     const threadId = Message.buildThreadId(senderId, recipientId);
 
     const message = await Message.create({
@@ -123,7 +148,7 @@ const sendMessage = async (req, res) => {
 
     return sendSuccess(res, 201, "Message sent", { message: toId(message) });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 

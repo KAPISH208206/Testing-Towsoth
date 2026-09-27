@@ -19,8 +19,11 @@ const dailyPointsSchema = new mongoose.Schema(
     totalPoints: { type: Number, default: 0 },
     breakdown: {
       study: { type: Number, default: 0 },
+      practice: { type: Number, default: 0 },
+      revision: { type: Number, default: 0 },
       assignment: { type: Number, default: 0 },
       test: { type: Number, default: 0 },
+      deadline: { type: Number, default: 0 },
       personal: { type: Number, default: 0 },
     },
     studyHours: { type: Number, default: 0 },

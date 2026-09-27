@@ -1,17 +1,19 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Plus, Filter, Clock, Edit2, Trash2, CheckCircle2, Circle, Play, BookOpen, FileText, RotateCcw, GraduationCap, AlertCircle } from 'lucide-react';
-import { TaskPanel, DailyTask, TaskType } from './TaskPanel';
+import { useQueryClient } from '@tanstack/react-query';
+import { TaskPanel, DailyTask, TaskType, TASK_POINTS, ON_TIME_BONUS } from './TaskPanel';
+import { PLANNER_POINTS_KEY } from '@/features/planner/hooks/usePlanner';
 import type { RoutePath } from '@/shared/config/routes';
 import { studentApi as api } from '@/services/apiClient';
 
 type TaskFilterType = 'all' | TaskType | 'due-today' | 'completed';
-type TaskSortType = 'time' | 'xp' | 'urgency';
+type TaskSortType = 'time' | 'points' | 'urgency';
 
 const taskFilterOptions: TaskFilterType[] = ['all', 'study', 'practice', 'revision', 'test', 'deadline', 'due-today', 'completed'];
 const taskSortOptions: Array<{ value: TaskSortType; label: string }> = [
   { value: 'urgency', label: 'Due urgency' },
   { value: 'time', label: 'Time required' },
-  { value: 'xp', label: 'XP value' },
+  { value: 'points', label: 'Points' },
 ];
 
 interface ApiTask {
@@ -26,18 +28,22 @@ interface ApiTask {
 }
 
 // Map API task → local DailyTask shape (UI unchanged)
-const toLocal = (t: ApiTask): DailyTask => ({
-  id: t._id,
-  title: t.title,
-  type: (t.type as TaskType) || 'study',
-  subject: t.subject || '',
-  time: t.estimatedTime || 30,
-  xp: t.pointsEarned || 150,
-  rankImpact: 8,
-  dueToday: t.dueDate === new Date().toISOString().split('T')[0],
-  completed: t.status === 'completed',
-  createdAt: new Date().toISOString(),
-});
+const toLocal = (t: ApiTask): DailyTask => {
+  const type = (t.type in TASK_POINTS ? t.type : 'study') as TaskType;
+  const completed = t.status === 'completed';
+  return {
+    id: t._id,
+    title: t.title,
+    type,
+    subject: t.subject || '',
+    time: t.estimatedTime || 30,
+    // Earned points once completed; otherwise what completing it today awards.
+    points: completed ? t.pointsEarned || 0 : TASK_POINTS[type] + ON_TIME_BONUS,
+    dueToday: t.dueDate === new Date().toISOString().split('T')[0],
+    completed,
+    createdAt: new Date().toISOString(),
+  };
+};
 
 interface EnhancedDailyTaskSectionProps {
   onNavigate: (page: RoutePath, tab?: string) => void;
@@ -52,14 +58,18 @@ export function EnhancedDailyTaskSection({ onNavigate }: EnhancedDailyTaskSectio
   const [filterType, setFilterType] = useState<TaskFilterType>('all');
   const [sortBy, setSortBy] = useState<TaskSortType>('urgency');
   const [showFilters, setShowFilters] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const reportError = (fallback: string) => (err: unknown) => setActionError(err instanceof Error ? err.message : fallback);
 
   // ── Fetch today's tasks from API ─────────────────────────
   const fetchTasks = useCallback(async () => {
     try {
       const res = await api.get<{ success: boolean; data: { tasks: ApiTask[] } }>('/tasks/today');
       setTasks(res.data.tasks.map(toLocal));
-    } catch {
+    } catch (err) {
       setTasks([]);
+      reportError("Couldn't load today's tasks.")(err);
     } finally {
       setLoading(false);
     }
@@ -81,7 +91,8 @@ export function EnhancedDailyTaskSection({ onNavigate }: EnhancedDailyTaskSectio
         status: 'pending',
       });
       setTasks((prev) => [toLocal(res.data.task), ...prev]);
-    } catch { /* silent */ }
+      setActionError(null);
+    } catch (err) { reportError("Couldn't add the task.")(err); }
   };
 
   const handleEditTask = async (taskData: Omit<DailyTask, 'id' | 'createdAt'>) => {
@@ -94,7 +105,8 @@ export function EnhancedDailyTaskSection({ onNavigate }: EnhancedDailyTaskSectio
         estimatedTime: taskData.time,
       });
       setTasks((prev) => prev.map((t) => (t.id === editingTask.id ? toLocal(res.data.task) : t)));
-    } catch { /* silent */ }
+      setActionError(null);
+    } catch (err) { reportError("Couldn't save the task.")(err); }
     setEditingTask(null);
   };
 
@@ -102,16 +114,19 @@ export function EnhancedDailyTaskSection({ onNavigate }: EnhancedDailyTaskSectio
     const task = tasks.find((t) => t.id === id);
     if (!task || task.completed) return;
     try {
-      await api.patch(`/tasks/${id}/complete`);
-      setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, completed: true } : t)));
-    } catch { /* silent */ }
+      const res = await api.patch<{ data: { pointsEarned: number } }>(`/tasks/${id}/complete`);
+      setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, completed: true, points: res.data.pointsEarned } : t)));
+      setActionError(null);
+      queryClient.invalidateQueries({ queryKey: PLANNER_POINTS_KEY });
+    } catch (err) { reportError("Couldn't complete the task.")(err); }
   };
 
   const handleDeleteTask = async (id: string) => {
     try {
       await api.delete(`/tasks/${id}`);
       setTasks((prev) => prev.filter((t) => t.id !== id));
-    } catch { /* silent */ }
+      setActionError(null);
+    } catch (err) { reportError("Couldn't delete the task.")(err); }
     setDeletingTaskId(null);
   };
 
@@ -138,7 +153,7 @@ export function EnhancedDailyTaskSection({ onNavigate }: EnhancedDailyTaskSectio
 
   const sortedTasks = [...filteredTasks].sort((a, b) => {
     if (sortBy === 'time') return a.time - b.time;
-    if (sortBy === 'xp') return b.xp - a.xp;
+    if (sortBy === 'points') return b.points - a.points;
     if (sortBy === 'urgency') {
       if (a.dueToday && !b.dueToday) return -1;
       if (!a.dueToday && b.dueToday) return 1;
@@ -150,7 +165,16 @@ export function EnhancedDailyTaskSection({ onNavigate }: EnhancedDailyTaskSectio
   });
 
   const completedCount = tasks.filter((t) => t.completed).length;
-  const totalXP = tasks.reduce((sum, t) => (t.completed ? sum + t.xp : sum), 0);
+
+  // Failed actions are always shown — never silently dropped.
+  const errorBanner = actionError ? (
+    <div role="alert" className="fixed bottom-6 right-6 z-50 max-w-sm flex items-start gap-3 px-4 py-3 border-2 shadow-lg" style={{ background: '#fef2f2', borderColor: '#fecaca', color: '#991b1b' }}>
+      <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+      <span className="text-sm flex-1">{actionError}</span>
+      <button onClick={() => setActionError(null)} className="text-xs font-bold uppercase" aria-label="Dismiss">✕</button>
+    </div>
+  ) : null;
+  const pointsToday = tasks.reduce((sum, t) => (t.completed ? sum + t.points : sum), 0);
 
   const getTaskIcon = (type: TaskType) => {
     switch (type) {
@@ -216,6 +240,7 @@ export function EnhancedDailyTaskSection({ onNavigate }: EnhancedDailyTaskSectio
             <Plus className="w-4 h-4 inline mr-2" /> Add Your First Task
           </button>
         </div>
+        {errorBanner}
         <TaskPanel open={showTaskPanel} onClose={closeTaskPanel} onSave={handleAddTask} editingTask={editingTask} />
       </div>
     );
@@ -228,7 +253,7 @@ export function EnhancedDailyTaskSection({ onNavigate }: EnhancedDailyTaskSectio
         <div className="flex items-start justify-between mb-6">
           <div>
             <h1 className="text-2xl font-bold mb-2" style={{ color: 'var(--text-primary)' }}>Daily Tasks</h1>
-            <p className="text-sm mb-3" style={{ color: 'var(--text-secondary)' }}>{completedCount}/{tasks.length} completed · {totalXP} XP earned today</p>
+            <p className="text-sm mb-3" style={{ color: 'var(--text-secondary)' }}>{completedCount}/{tasks.length} completed · {pointsToday} points earned today</p>
           </div>
           <button onClick={() => setShowTaskPanel(true)} className="px-4 py-2.5 text-xs font-bold uppercase tracking-wide flex items-center gap-2 transition-opacity hover:opacity-80" style={{ background: 'var(--accent-primary)', color: '#ffffff' }}>
             <Plus className="w-4 h-4" /> Add Task
@@ -239,6 +264,7 @@ export function EnhancedDailyTaskSection({ onNavigate }: EnhancedDailyTaskSectio
           <h3 className="text-lg font-bold mb-2" style={{ color: 'var(--text-primary)' }}>Great work today</h3>
           <p className="text-sm max-w-md mx-auto" style={{ color: 'var(--text-secondary)' }}>You've completed all planned tasks.</p>
         </div>
+        {errorBanner}
         <TaskPanel open={showTaskPanel} onClose={closeTaskPanel} onSave={handleAddTask} editingTask={editingTask} />
       </div>
     );
@@ -250,7 +276,7 @@ export function EnhancedDailyTaskSection({ onNavigate }: EnhancedDailyTaskSectio
       <div className="flex items-start justify-between mb-6">
         <div>
           <h1 className="text-2xl font-bold mb-2" style={{ color: 'var(--text-primary)' }}>Daily Tasks</h1>
-          <p className="text-sm mb-3" style={{ color: 'var(--text-secondary)' }}>{completedCount}/{tasks.length} completed · {totalXP} XP earned today</p>
+          <p className="text-sm mb-3" style={{ color: 'var(--text-secondary)' }}>{completedCount}/{tasks.length} completed · {pointsToday} points earned today</p>
         </div>
         <button onClick={() => setShowTaskPanel(true)} className="px-4 py-2.5 text-xs font-bold uppercase tracking-wide flex items-center gap-2 transition-opacity hover:opacity-80" style={{ background: 'var(--accent-primary)', color: '#ffffff' }}>
           <Plus className="w-4 h-4" /> Add Task
@@ -300,7 +326,7 @@ export function EnhancedDailyTaskSection({ onNavigate }: EnhancedDailyTaskSectio
             <div key={task.id} className="relative border-2 p-5 transition-all" style={{ background: 'var(--bg-card)', borderColor: colors.border, opacity: task.completed ? 0.6 : 1 }}>
               <div className="absolute top-0 left-0 right-0 h-1" style={{ background: colors.border }} />
               <div className="flex items-start gap-3 mb-4 pt-2">
-                <button onClick={() => handleToggleComplete(task.id)} className="mt-0.5" disabled={task.completed}>
+                <button onClick={() => handleToggleComplete(task.id)} className="mt-0.5" disabled={task.completed} aria-label={task.completed ? 'Completed' : `Mark "${task.title}" complete`}>
                   {task.completed ? <CheckCircle2 className="w-5 h-5" style={{ color: '#10b981' }} /> : <Circle className="w-5 h-5" style={{ color: 'var(--border-medium)' }} />}
                 </button>
                 <div className="flex-1">
@@ -309,8 +335,8 @@ export function EnhancedDailyTaskSection({ onNavigate }: EnhancedDailyTaskSectio
                 </div>
               </div>
               <div className="mb-4">
-                <div className="text-3xl font-bold mb-1" style={{ color: colors.text }}>+{task.xp}</div>
-                <div className="text-[10px] uppercase tracking-wider" style={{ color: 'var(--text-tertiary)' }}>Experience Points</div>
+                <div className="text-3xl font-bold mb-1" style={{ color: colors.text }}>+{task.points}</div>
+                <div className="text-[10px] uppercase tracking-wider" style={{ color: 'var(--text-tertiary)' }}>{task.completed ? 'Points earned' : 'Points on completion'}</div>
               </div>
               <div className="space-y-2 mb-4 pb-4" style={{ borderBottom: '1px solid var(--border-soft)' }}>
                 <div className="flex items-center justify-between text-xs">
@@ -320,10 +346,6 @@ export function EnhancedDailyTaskSection({ onNavigate }: EnhancedDailyTaskSectio
                 <div className="flex items-center justify-between text-xs">
                   <span style={{ color: 'var(--text-tertiary)' }}>Type</span>
                   <span className="flex items-center gap-1"><TaskIcon className="w-3 h-3" style={{ color: colors.text }} /><span className="font-bold uppercase text-[10px]" style={{ color: colors.text }}>{task.type}</span></span>
-                </div>
-                <div className="flex items-center justify-between text-xs">
-                  <span style={{ color: 'var(--text-tertiary)' }}>Rank Impact</span>
-                  <span className="font-bold" style={{ color: 'var(--accent-primary)' }}>+{task.rankImpact}</span>
                 </div>
               </div>
               {task.dueToday && !task.completed && (
@@ -353,6 +375,7 @@ export function EnhancedDailyTaskSection({ onNavigate }: EnhancedDailyTaskSectio
         })}
       </div>
 
+      {errorBanner}
       <TaskPanel open={showTaskPanel} onClose={closeTaskPanel} onSave={editingTask ? handleEditTask : handleAddTask} editingTask={editingTask} />
     </div>
   );

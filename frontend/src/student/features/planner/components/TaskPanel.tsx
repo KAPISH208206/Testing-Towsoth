@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
+import { getRealSubjects } from '@/services/subjectService';
 
 export type TaskType = 'study' | 'practice' | 'revision' | 'test' | 'deadline';
 
@@ -9,8 +11,8 @@ export interface DailyTask {
   type: TaskType;
   subject?: string;
   time: number; // in minutes
-  xp: number;
-  rankImpact: number;
+  /** Points earned (completed) or available on completion (pending), per the server's rule. */
+  points: number;
   dueToday: boolean;
   completed: boolean;
   createdAt: string;
@@ -23,12 +25,18 @@ interface TaskPanelProps {
   editingTask: DailyTask | null;
 }
 
-const TASK_TYPE_CONFIG = {
-  study: { label: 'Study', xpRange: '150-200', rankImpact: 8, color: '#3b82f6' },
-  practice: { label: 'Practice', xpRange: '200-300', rankImpact: 12, color: '#10b981' },
-  revision: { label: 'Revision', xpRange: '100-150', rankImpact: 6, color: '#f59e0b' },
-  test: { label: 'Test', xpRange: '300-500', rankImpact: 20, color: '#ef4444' },
-  deadline: { label: 'Deadline', xpRange: '50-100', rankImpact: 3, color: '#8b5cf6' },
+// Mirrors the server's points rule (backend taskController TASK_POINTS):
+// the base points for the task type, plus a bonus when completed on or
+// before its due date.
+export const TASK_POINTS: Record<TaskType, number> = { study: 5, practice: 8, revision: 6, test: 15, deadline: 8 };
+export const ON_TIME_BONUS = 2;
+
+const TASK_TYPE_CONFIG: Record<TaskType, { label: string; color: string }> = {
+  study: { label: 'Study', color: '#3b82f6' },
+  practice: { label: 'Practice', color: '#10b981' },
+  revision: { label: 'Revision', color: '#f59e0b' },
+  test: { label: 'Test', color: '#ef4444' },
+  deadline: { label: 'Deadline', color: '#8b5cf6' },
 };
 
 export function TaskPanel({ open, onClose, onSave, editingTask }: TaskPanelProps) {
@@ -36,7 +44,8 @@ export function TaskPanel({ open, onClose, onSave, editingTask }: TaskPanelProps
   const [type, setType] = useState<TaskType>('study');
   const [subject, setSubject] = useState('');
   const [time, setTime] = useState(40);
-  const [dueToday, setDueToday] = useState(true);
+  // The student's real enrolled subjects (same query as My Subjects).
+  const { data: subjects = [] } = useQuery({ queryKey: ['subjects', 'real'], queryFn: getRealSubjects, staleTime: 5 * 60_000 });
 
   useEffect(() => {
     if (editingTask) {
@@ -44,38 +53,15 @@ export function TaskPanel({ open, onClose, onSave, editingTask }: TaskPanelProps
       setType(editingTask.type);
       setSubject(editingTask.subject || '');
       setTime(editingTask.time);
-      setDueToday(editingTask.dueToday);
     } else {
       setTitle('');
       setType('study');
       setSubject('');
       setTime(40);
-      setDueToday(true);
     }
   }, [editingTask, open]);
 
-  const calculateXP = (taskType: TaskType, minutes: number): number => {
-    const baseXP = {
-      study: 150,
-      practice: 250,
-      revision: 120,
-      test: 400,
-      deadline: 80,
-    };
-    
-    // XP scales with time
-    const timeMultiplier = Math.min(minutes / 40, 2); // Cap at 2x
-    return Math.round(baseXP[taskType] * timeMultiplier);
-  };
-
-  const calculateRankImpact = (taskType: TaskType, minutes: number): number => {
-    const base = TASK_TYPE_CONFIG[taskType].rankImpact;
-    const timeMultiplier = Math.min(minutes / 40, 1.5);
-    return Math.round(base * timeMultiplier);
-  };
-
-  const previewXP = calculateXP(type, time);
-  const previewRank = calculateRankImpact(type, time);
+  const previewPoints = TASK_POINTS[type] + ON_TIME_BONUS;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -86,9 +72,8 @@ export function TaskPanel({ open, onClose, onSave, editingTask }: TaskPanelProps
       type,
       subject: subject || undefined,
       time,
-      xp: previewXP,
-      rankImpact: previewRank,
-      dueToday,
+      points: previewPoints,
+      dueToday: true,
       completed: false,
     });
 
@@ -158,7 +143,7 @@ export function TaskPanel({ open, onClose, onSave, editingTask }: TaskPanelProps
                       {config.label}
                     </div>
                     <div className="text-[10px]" style={{ color: 'var(--text-tertiary)' }}>
-                      {config.xpRange} XP
+                      {TASK_POINTS[taskType]} pts (+{ON_TIME_BONUS} on time)
                     </div>
                   </button>
                 );
@@ -182,10 +167,10 @@ export function TaskPanel({ open, onClose, onSave, editingTask }: TaskPanelProps
               }}
             >
               <option value="">No subject</option>
-              <option value="Physics">Physics</option>
-              <option value="Chemistry">Chemistry</option>
-              <option value="Mathematics">Mathematics</option>
-              <option value="Custom">Custom</option>
+              {subjects.map((s) => (
+                <option key={s._id} value={s.name}>{s.name}</option>
+              ))}
+              {subject && !subjects.some((s) => s.name === subject) && <option value={subject}>{subject}</option>}
             </select>
           </div>
 
@@ -214,9 +199,10 @@ export function TaskPanel({ open, onClose, onSave, editingTask }: TaskPanelProps
             <input
               type="number"
               value={time}
-              onChange={(e) => setTime(Math.max(5, parseInt(e.target.value) || 0))}
+              onChange={(e) => setTime(Math.min(480, Math.max(5, parseInt(e.target.value) || 0)))}
               min="5"
-              max="180"
+              max="480"
+              aria-label="Time estimate in minutes"
               className="w-full px-4 py-2 text-sm border-2 focus:outline-none"
               style={{
                 background: 'var(--bg-card)',
@@ -226,45 +212,17 @@ export function TaskPanel({ open, onClose, onSave, editingTask }: TaskPanelProps
             />
           </div>
 
-          {/* Due Today Toggle */}
-          <div className="flex items-center justify-between p-4" style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-soft)' }}>
-            <div>
-              <div className="text-xs font-bold mb-1" style={{ color: 'var(--text-primary)' }}>
-                Due Today
-              </div>
-              <div className="text-[10px]" style={{ color: 'var(--text-tertiary)' }}>
-                Show due badge if enabled
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setDueToday(!dueToday)}
-              className="relative w-12 h-6 rounded-full transition-colors"
-              style={{ background: dueToday ? 'var(--accent-primary)' : 'var(--border-medium)' }}
-            >
-              <div
-                className="absolute top-1 w-4 h-4 bg-white rounded-full transition-transform"
-                style={{ transform: dueToday ? 'translateX(26px)' : 'translateX(2px)' }}
-              />
-            </button>
-          </div>
-
-          {/* XP Preview */}
+          {/* Points preview (the server's real rule) */}
           <div className="p-4 border-l-4" style={{ background: 'var(--bg-secondary)', borderColor: 'var(--accent-primary)' }}>
             <div className="text-xs font-bold uppercase tracking-wide mb-2" style={{ color: 'var(--text-tertiary)' }}>
-              Task Preview
+              Points
             </div>
             <div className="flex items-center justify-between">
-              <div>
-                <div className="text-sm font-bold mb-1" style={{ color: 'var(--text-primary)' }}>
-                  XP to earn: +{previewXP}
-                </div>
-                <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                  Rank impact: +{previewRank}
-                </div>
+              <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                {TASK_POINTS[type]} for a {TASK_TYPE_CONFIG[type].label.toLowerCase()} task, +{ON_TIME_BONUS} if you finish it today
               </div>
               <div className="text-2xl font-bold" style={{ color: 'var(--accent-primary)' }}>
-                +{previewXP}
+                +{previewPoints}
               </div>
             </div>
           </div>

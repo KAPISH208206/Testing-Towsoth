@@ -1,6 +1,8 @@
 const Anthropic = require("@anthropic-ai/sdk");
+const { AI_MODEL } = require("../utils/aiModel");
 const { logAIUsage } = require("../utils/logAIUsage");
-const { sendSuccess, sendError } = require("../utils/apiResponse");
+const { sendSuccess, sendError, sendServerError } = require("../utils/apiResponse");
+const { loadInstitutionProfile } = require("../utils/institutionProfile");
 
 // POST /api/admin/data/analytics-insights
 // Body: { highRiskCount, mediumRiskCount, totalStudents, batchPerformance, subjectPerformance }
@@ -18,25 +20,35 @@ const getAnalyticsInsights = async (req, res) => {
     }
 
     const { highRiskCount, mediumRiskCount, totalStudents, batchPerformance, subjectPerformance } = req.body;
-    if (typeof totalStudents !== "number") {
-      return sendError(res, 400, "totalStudents and risk counts are required.");
+    const count = (v) => (Number.isInteger(v) && v >= 0 && v <= 1_000_000 ? v : null);
+    if (count(totalStudents) === null || count(highRiskCount) === null || count(mediumRiskCount) === null) {
+      return sendError(res, 400, "totalStudents, highRiskCount and mediumRiskCount must be whole numbers.");
     }
+    const list = (v) => (Array.isArray(v) ? v.slice(0, 40) : []);
+    const label = (v) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, 60) : "");
+    const metric = (v, digits, suffix = "") => (typeof v === "number" && Number.isFinite(v) ? `${v.toFixed(digits)}${suffix}` : "no data yet");
 
-    const batchSummary = (batchPerformance || [])
-      .map((b) => `${b.name}: GPA ${b.gpa.toFixed(1)}, attendance ${b.attendance.toFixed(1)}%`)
+    // Described in the institution's own terms and grading scale.
+    const { template, academicPolicy } = await loadInstitutionProfile(req.user?.institutionId);
+    const { scale } = academicPolicy;
+    const gradeMetric = (v) => (scale.usesPoints ? `${metric(v, 2)} out of ${scale.maxPoints}` : metric(v, 1, "%"));
+    const batchSummary = list(batchPerformance)
+      .filter((b) => b && label(b.name))
+      .map((b) => `${label(b.name)}: ${scale.short} ${gradeMetric(b.gpa)}, attendance ${metric(b.attendance, 1, "%")}`)
       .join("; ") || "no batch data yet";
-    const subjectSummary = (subjectPerformance || [])
-      .map((s) => `${s.name}: avg score ${s.avgScore.toFixed(0)}%, pass rate ${s.passRate.toFixed(0)}%`)
+    const subjectSummary = list(subjectPerformance)
+      .filter((s) => s && label(s.name))
+      .map((s) => `${label(s.name)}: avg score ${metric(s.avgScore, 0, "%")}, pass rate ${metric(s.passRate, 0, "%")}`)
       .join("; ") || "no subject assessment data yet";
 
     const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
     const message = await anthropic.messages.create({
-      model: "claude-sonnet-4-5",
+      model: AI_MODEL,
       max_tokens: 400,
       messages: [
         {
           role: "user",
-          content: `You are analyzing real institutional data for a school admin dashboard. Real numbers: ${totalStudents} total students, ${highRiskCount} currently at high risk (low GPA/attendance), ${mediumRiskCount} at medium risk. Real batch performance: ${batchSummary}. Real subject performance: ${subjectSummary}.
+          content: `You are analyzing real data for the admin dashboard of an education provider of this kind: ${template.name}. It calls its groups "${template.terms.batches}" and its subjects "${template.terms.subjects}"; the minimum attendance is ${academicPolicy.attendanceMinimum}% and the pass mark is ${academicPolicy.passPercentage}%. Real numbers: ${totalStudents} total ${template.terms.students.toLowerCase()}, ${highRiskCount} currently at high risk (failing or below the minimum attendance), ${mediumRiskCount} at medium risk (close to either). Real ${template.terms.batch.toLowerCase()} performance: ${batchSummary}. Real ${template.terms.subject.toLowerCase()} performance: ${subjectSummary}.
 
 Write 2-3 short, specific, honest insights (max 30 words each) an admin could act on today, based ONLY on the real numbers above — no invented names, no fabricated percentages beyond what's given. If a number suggests a real concern (e.g. a batch or subject notably behind others), name it specifically using the real data given. Return each insight on its own line, no numbering, no preamble.`,
         },
@@ -55,7 +67,7 @@ Write 2-3 short, specific, honest insights (max 30 words each) an admin could ac
 
     return sendSuccess(res, 200, "Insights generated", { insights });
   } catch (err) {
-    return sendError(res, 500, err.message || "AI insight generation failed.");
+    return sendServerError(res, err);
   }
 };
 

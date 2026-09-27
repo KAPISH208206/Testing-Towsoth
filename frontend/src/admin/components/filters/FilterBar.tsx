@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Search, X, ChevronDown, Calendar, Filter } from 'lucide-react';
+import { useEscapeKey } from '../../hooks/useEscapeKey';
 
 export interface FilterOption {
   label: string;
@@ -38,6 +39,7 @@ export function FilterBar({
 }: FilterBarProps) {
   const [activeFilters, setActiveFilters] = useState<Record<string, any>>({});
   const [openDropdown, setOpenDropdown] = useState<string | null>(null);
+  useEscapeKey(openDropdown !== null, () => setOpenDropdown(null));
   const [searchValue, setSearchValue] = useState('');
 
   // Load saved filters from localStorage

@@ -1,4 +1,3 @@
-const crypto = require("crypto");
 const Stream = require("../models/Stream");
 const Batch = require("../models/Batch");
 const AdminSubject = require("../models/AdminSubject");
@@ -8,28 +7,108 @@ const SubjectAssignment = require("../models/SubjectAssignment");
 const Staff = require("../models/Staff");
 const { StaffPerformance, FacultyRating } = require("../models/EvaluationModels");
 const { TimeSlot, TimetableEntry } = require("../models/TimetableModels");
-const { sendSuccess, sendError } = require("../utils/apiResponse");
+const { sendSuccess, sendError, sendServerError } = require("../utils/apiResponse");
 const { recordAudit } = require("../utils/auditLogger");
 const { sendWelcomeEmail } = require("../utils/emailService");
 const { notify } = require("../utils/notify");
 const { withInstitution, sameInstitution, institutionFilter } = require("../utils/institutionScope");
+const { findAccountByEmail, isValidEmail } = require("../utils/accounts");
+const { generateTempPassword } = require("../utils/passwordPolicy");
+const { revokeAllSessions } = require("../utils/session");
+const { cascadeDeleteStudent } = require("../utils/cascade");
+const { pick } = require("../utils/pick");
+const { loadInstitutionProfile } = require("../utils/institutionProfile");
 
 const toId = (doc) => {
   const obj = doc.toObject ? doc.toObject() : doc;
   obj.id = obj._id.toString();
   delete obj._id;
   delete obj.__v;
+  // Student/Faculty accounts store isActive; the admin UI reads status.
+  if (typeof obj.isActive === "boolean" && obj.status === undefined) obj.status = obj.isActive && !obj.platformSuspended ? "Active" : "Inactive";
+  delete obj.platformSuspended; // platform-side state is never shown to institutions
   return obj;
+};
+
+// The admin UI toggles accounts with status "Active"/"Inactive"; the
+// account models store that as isActive.
+const statusToIsActive = (body, updates) => {
+  if (updates.isActive === undefined && (body.status === "Active" || body.status === "Inactive")) {
+    updates.isActive = body.status === "Active";
+  }
+  return updates;
 };
 
 // ─────────────────────────────────────────────────────────
 //  ACADEMIC STRUCTURE — Streams / Batches / Subjects
 // ─────────────────────────────────────────────────────────
 
+// Checks structure fields against the institution's template (a college's
+// programme levels and semesters aren't a school's classes, and so on).
+// Returns an error message or null. Only fields present in `values` are
+// checked; `current` holds the stored document so an unchanged legacy
+// value is never rejected on an unrelated edit.
+const checkStreamFields = (values, template, current = {}) => {
+  const { structure, terms } = template;
+  if (values.programType !== undefined && values.programType !== current.programType) {
+    if (!structure.programTypes.includes(values.programType)) {
+      return `${terms.programType} must be one of: ${structure.programTypes.join(", ")}.`;
+    }
+  }
+  if (values.duration !== undefined) {
+    const d = values.duration;
+    if (typeof d !== "number" || !Number.isFinite(d) || d <= 0 || d > structure.maxDuration) {
+      return `Duration must be more than 0 and at most ${structure.maxDuration} ${structure.durationUnit}.`;
+    }
+  }
+  return null;
+};
+
+const checkSubjectFields = (values, template) => {
+  const { structure, terms } = template;
+  if (values.semester !== undefined && values.semester !== null) {
+    const maxTerm = structure.termsPerYear ? structure.termsPerYear * structure.maxDuration : 1;
+    if (!Number.isInteger(values.semester) || values.semester < 1 || values.semester > maxTerm) {
+      return structure.termsPerYear
+        ? `${terms.term} must be a whole number from 1 to ${maxTerm}.`
+        : `This institution doesn't split ${terms.subjects.toLowerCase()} by ${terms.term.toLowerCase()}.`;
+    }
+  }
+  if (values.credits !== undefined && values.credits !== null) {
+    const c = values.credits;
+    if (typeof c !== "number" || !Number.isFinite(c) || c < 0 || c > 40 || Math.round(c * 2) !== c * 2) {
+      return `${terms.credits} must be a number from 0 to 40 (whole or half).`;
+    }
+  }
+  if (values.type !== undefined && !structure.subjectTypes.includes(values.type)) {
+    return `${terms.subject} type must be one of: ${structure.subjectTypes.join(", ")}.`;
+  }
+  return null;
+};
+
+const checkBatchFields = (values, current = {}) => {
+  const startYear = values.startYear !== undefined ? values.startYear : current.startYear;
+  const endYear = values.endYear !== undefined ? values.endYear : current.endYear;
+  for (const [key, v] of [["startYear", values.startYear], ["endYear", values.endYear]]) {
+    if (v === undefined || v === null) continue;
+    if (!Number.isInteger(v) || v < 1900 || v > 2200) return `${key === "startYear" ? "Start" : "End"} year must be a year like 2026.`;
+  }
+  if (Number.isInteger(startYear) && Number.isInteger(endYear) && endYear < startYear) return "End year can't be before the start year.";
+  if (values.capacity !== undefined && values.capacity !== null) {
+    if (!Number.isInteger(values.capacity) || values.capacity < 1 || values.capacity > 10000) return "Capacity must be a whole number from 1 to 10000.";
+  }
+  return null;
+};
+
 const createStream = async (req, res) => {
   try {
-    const { name, code, programType, duration } = req.body;
-    if (!name || !code) return sendError(res, 400, "Stream name and code are required.");
+    const { name, code } = req.body;
+    const { template } = await loadInstitutionProfile(req.user?.institutionId);
+    if (!name || !code) return sendError(res, 400, `${template.terms.program} name and code are required.`);
+    const programType = req.body.programType ?? template.structure.defaultProgramType;
+    const duration = req.body.duration ?? template.structure.defaultDuration;
+    const invalid = checkStreamFields({ programType, duration }, template);
+    if (invalid) return sendError(res, 400, invalid);
 
     const stream = await Stream.create(withInstitution({ name, code, programType, duration }, req));
 
@@ -37,7 +116,7 @@ const createStream = async (req, res) => {
     return sendSuccess(res, 201, "Stream created", { stream: toId(stream) });
   } catch (err) {
     if (err.code === 11000) return sendError(res, 409, "A stream with this code already exists.");
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -47,14 +126,17 @@ const updateStream = async (req, res) => {
     if (!stream) return sendError(res, 404, "Stream not found.");
     if (!sameInstitution(stream, req)) return sendError(res, 403, "Not authorized to modify this stream.");
 
-    const { _id, __v, institutionId, ...safeUpdates } = req.body;
-    Object.assign(stream, safeUpdates);
+    const updates = pick(req.body, ["name", "code", "programType", "duration", "status"]);
+    const { template } = await loadInstitutionProfile(stream.institutionId);
+    const invalid = checkStreamFields(updates, template, stream);
+    if (invalid) return sendError(res, 400, invalid);
+    Object.assign(stream, updates);
     await stream.save();
 
     await recordAudit({ req, action: "stream.updated", resource: "Stream", resourceId: stream._id, details: `Updated stream "${stream.name}"` });
     return sendSuccess(res, 200, "Stream updated", { stream: toId(stream) });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -72,7 +154,7 @@ const deleteStream = async (req, res) => {
     await recordAudit({ req, action: "stream.deleted", resource: "Stream", resourceId: req.params.id, details: `Deleted stream "${stream.name}"` });
     return sendSuccess(res, 200, "Stream deleted");
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -85,12 +167,15 @@ const createBatch = async (req, res) => {
     if (!stream) return sendError(res, 400, "The selected stream does not exist.");
     if (!sameInstitution(stream, req)) return sendError(res, 403, "That stream does not belong to your institution.");
 
+    const invalidBatch = checkBatchFields({ startYear, endYear, capacity });
+    if (invalidBatch) return sendError(res, 400, invalidBatch);
+
     const batch = await Batch.create(withInstitution({ name, streamId, academicYear, startYear, endYear, section, capacity }, req));
 
     await recordAudit({ req, action: "batch.created", resource: "Batch", resourceId: batch._id, details: `Created batch "${name}" under stream "${stream.name}"` });
     return sendSuccess(res, 201, "Batch created", { batch: toId(batch) });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -100,14 +185,24 @@ const updateBatch = async (req, res) => {
     if (!batch) return sendError(res, 404, "Batch not found.");
     if (!sameInstitution(batch, req)) return sendError(res, 403, "Not authorized to modify this batch.");
 
-    const { _id, __v, institutionId, ...safeUpdates } = req.body;
-    Object.assign(batch, safeUpdates);
+    const updates = pick(req.body, ["name", "streamId", "academicYear", "startYear", "endYear", "section", "capacity", "status"]);
+    const invalidBatch = checkBatchFields(updates, batch);
+    if (invalidBatch) return sendError(res, 400, invalidBatch);
+    const streamChanged = updates.streamId !== undefined && updates.streamId !== batch.streamId;
+    if (streamChanged) {
+      const stream = await Stream.findById(updates.streamId);
+      if (!stream) return sendError(res, 400, "The selected stream does not exist.");
+      if (stream.institutionId !== batch.institutionId) return sendError(res, 403, "That stream does not belong to your institution.");
+    }
+    Object.assign(batch, updates);
     await batch.save();
+    // Students carry a denormalised streamId — keep them consistent.
+    if (streamChanged) await Student.updateMany({ batchId: batch._id.toString() }, { streamId: batch.streamId });
 
     await recordAudit({ req, action: "batch.updated", resource: "Batch", resourceId: batch._id, details: `Updated batch "${batch.name}"` });
     return sendSuccess(res, 200, "Batch updated", { batch: toId(batch) });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -125,14 +220,17 @@ const deleteBatch = async (req, res) => {
     await recordAudit({ req, action: "batch.deleted", resource: "Batch", resourceId: req.params.id, details: `Deleted batch "${batch.name}"` });
     return sendSuccess(res, 200, "Batch deleted");
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
 const createSubject = async (req, res) => {
   try {
     const { name, code, streamId, batchId, semester, credits, type } = req.body;
-    if (!name || !code) return sendError(res, 400, "Subject name and code are required.");
+    const { template } = await loadInstitutionProfile(req.user?.institutionId);
+    if (!name || !code) return sendError(res, 400, `${template.terms.subject} name and code are required.`);
+    const invalid = checkSubjectFields({ semester, credits, type }, template);
+    if (invalid) return sendError(res, 400, invalid);
 
     if (streamId) {
       const stream = await Stream.findById(streamId);
@@ -145,12 +243,15 @@ const createSubject = async (req, res) => {
       if (!sameInstitution(batch, req)) return sendError(res, 403, "That batch does not belong to your institution.");
     }
 
-    const subject = await AdminSubject.create(withInstitution({ name, code, streamId, batchId, semester, credits, type }, req));
+    const subject = await AdminSubject.create(withInstitution({
+      name, code, streamId, batchId, semester, type,
+      credits: credits ?? template.structure.defaultCredits,
+    }, req));
 
     await recordAudit({ req, action: "subject.created", resource: "Subject", resourceId: subject._id, details: `Created subject "${name}"` });
     return sendSuccess(res, 201, "Subject created", { subject: toId(subject) });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -160,14 +261,25 @@ const updateSubject = async (req, res) => {
     if (!subject) return sendError(res, 404, "Subject not found.");
     if (!sameInstitution(subject, req)) return sendError(res, 403, "Not authorized to modify this subject.");
 
-    const { _id, __v, institutionId, ...safeUpdates } = req.body;
-    Object.assign(subject, safeUpdates);
+    const updates = pick(req.body, ["name", "code", "streamId", "batchId", "semester", "credits", "type"]);
+    const { template } = await loadInstitutionProfile(subject.institutionId);
+    const invalid = checkSubjectFields(updates, template);
+    if (invalid) return sendError(res, 400, invalid);
+    if (updates.streamId) {
+      const stream = await Stream.findById(updates.streamId);
+      if (!stream || stream.institutionId !== subject.institutionId) return sendError(res, 403, "That stream does not belong to your institution.");
+    }
+    if (updates.batchId) {
+      const batch = await Batch.findById(updates.batchId);
+      if (!batch || batch.institutionId !== subject.institutionId) return sendError(res, 403, "That batch does not belong to your institution.");
+    }
+    Object.assign(subject, updates);
     await subject.save();
 
     await recordAudit({ req, action: "subject.updated", resource: "Subject", resourceId: subject._id, details: `Updated subject "${subject.name}"` });
     return sendSuccess(res, 200, "Subject updated", { subject: toId(subject) });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -185,48 +297,57 @@ const deleteSubject = async (req, res) => {
     await recordAudit({ req, action: "subject.deleted", resource: "Subject", resourceId: req.params.id, details: `Deleted subject "${subject.name}"` });
     return sendSuccess(res, 200, "Subject deleted");
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
 // ─────────────────────────────────────────────────────────
 //  STUDENTS
 // ─────────────────────────────────────────────────────────
-// Password policy (explicit decision): initial password = the student's
-// roll number. Email is required for login; if the admin leaves email
-// blank in the form, we auto-generate one from the roll number so the
-// account is still usable: "<rollNo>@towsoth.dev" (lowercased, spaces
-// stripped). A welcome email is always sent with these credentials.
+// Credentials policy: every admin-created account gets a random temporary
+// password (never derived from the roll number, which classmates know),
+// flagged mustChangePassword so it only works until the first login.
+// The temporary password is emailed AND returned once in this response
+// so the admin can hand it over when email isn't configured. If the
+// admin leaves email blank, a login email is generated from the roll
+// number: "<rollNo>@<institution-domain>" style "<rollno>@towsoth.dev".
+
+const STUDENT_EDITABLE = ["name", "email", "phone", "rollNo", "batchId", "isActive", "avatar", "dateOfBirth", "gender", "address", "city", "state", "pincode", "guardianName", "guardianPhone", "previousQualification"];
 
 const createStudent = async (req, res) => {
   try {
-    const { name, rollNo, email, phone, streamId, batchId, enrollmentDate } = req.body;
+    const { name, rollNo, email, phone, batchId, enrollmentDate } = req.body;
 
-    if (!name || !rollNo) return sendError(res, 400, "Student name and roll number are required.");
-    if (!streamId || !batchId) return sendError(res, 400, "Stream and batch are required.");
+    if (typeof name !== "string" || !name.trim() || typeof rollNo !== "string" || !rollNo.trim()) {
+      return sendError(res, 400, "Student name and roll number are required.");
+    }
+    if (!batchId) return sendError(res, 400, "Stream and batch are required.");
+    if (email && !isValidEmail(email)) return sendError(res, 400, "Email is not a valid email address.");
 
     const batch = await Batch.findById(batchId);
     if (!batch) return sendError(res, 400, "The selected batch does not exist.");
     if (!sameInstitution(batch, req)) return sendError(res, 403, "That batch does not belong to your institution.");
+    // The stream always comes from the batch, so the two can never disagree.
+    const streamId = batch.streamId;
 
     const normalizedRollNo = rollNo.trim();
     const finalEmail = (email && email.trim())
       ? email.trim().toLowerCase()
-      : `${normalizedRollNo.toLowerCase().replace(/\s+/g, "")}@towsoth.dev`;
+      : `${normalizedRollNo.toLowerCase().replace(/[^a-z0-9._-]/g, "")}@towsoth.dev`;
 
-    const existingByEmail = await Student.findOne({ email: finalEmail });
-    if (existingByEmail) return sendError(res, 409, `A student with email "${finalEmail}" already exists.`);
+    const existingAccount = await findAccountByEmail(finalEmail);
+    if (existingAccount) return sendError(res, 409, `An account with email "${finalEmail}" already exists.`);
 
     const existingByRoll = await Student.findOne({ rollNo: normalizedRollNo, batchId });
     if (existingByRoll) return sendError(res, 409, `Roll number "${normalizedRollNo}" already exists in this batch.`);
 
-    // Explicit policy: initial password = roll number, exactly as given.
-    const initialPassword = normalizedRollNo;
+    const tempPassword = generateTempPassword();
 
     const student = await Student.create({
       name: name.trim(),
       email: finalEmail,
-      password: initialPassword,
+      password: tempPassword,
+      mustChangePassword: true,
       rollNo: normalizedRollNo,
       phone: phone || null,
       batchId,
@@ -234,10 +355,10 @@ const createStudent = async (req, res) => {
       institutionId: req.user?.institutionId || null,
     });
 
-    await sendWelcomeEmail({
+    const emailResult = await sendWelcomeEmail({
       name: student.name,
       email: student.email,
-      password: initialPassword,
+      password: tempPassword,
       role: "student",
       institutionName: req.user?.institutionName || "Towsoth Edu",
     });
@@ -247,21 +368,24 @@ const createStudent = async (req, res) => {
       action: "student.created",
       resource: "Student",
       resourceId: student._id,
-      details: `Created student "${student.name}" (roll ${normalizedRollNo}), welcome email sent to ${student.email}`,
+      details: `Created student "${student.name}" (roll ${normalizedRollNo}) with login ${student.email}`,
     });
 
     const result = toId(student);
     delete result.password;
     result.enrollmentDate = enrollmentDate || student.createdAt;
 
-    return sendSuccess(res, 201, "Student created and welcome email sent.", { student: result });
+    return sendSuccess(res, 201, emailResult.success ? "Student created and welcome email sent." : "Student created. The welcome email could not be sent — share the temporary password securely.", {
+      student: result,
+      credentials: { email: student.email, temporaryPassword: tempPassword },
+    });
   } catch (err) {
     if (err.code === 11000) {
       const dupField = Object.keys(err.keyPattern || {})[0];
       if (dupField === "rollNo") return sendError(res, 409, `Roll number "${req.body.rollNo}" already exists in this batch.`);
       return sendError(res, 409, "A student with this email already exists.");
     }
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -289,7 +413,7 @@ const setStudentRiskFlag = async (req, res) => {
 
     return sendSuccess(res, 200, "Risk flag updated", { manualRiskFlag: student.manualRiskFlag });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -315,6 +439,7 @@ const notifyFacultyAboutStudent = async (req, res) => {
           type: "student.risk_alert",
           title: `Performance concern: ${student.name}`,
           body: `${req.user.name} flagged a performance concern for ${student.name} (roll ${student.rollNo}). Please review their recent attendance and assessment results.`,
+          link: "reports",
         })
       )
     );
@@ -329,7 +454,7 @@ const notifyFacultyAboutStudent = async (req, res) => {
 
     return sendSuccess(res, 200, `Notified ${facultyIds.length} faculty member(s).`);
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -339,9 +464,29 @@ const updateStudent = async (req, res) => {
     if (!student) return sendError(res, 404, "Student not found.");
     if (!sameInstitution(student, req)) return sendError(res, 403, "Not authorized to modify this student.");
 
-    const { password, institutionId, ...safeUpdates } = req.body; // never allow password/institution change through this endpoint
-    Object.assign(student, safeUpdates);
+    const updates = statusToIsActive(req.body, pick(req.body, STUDENT_EDITABLE));
+    if (updates.batchId !== undefined && updates.batchId !== student.batchId) {
+      const batch = await Batch.findById(updates.batchId);
+      if (!batch) return sendError(res, 400, "The selected batch does not exist.");
+      if (!sameInstitution(batch, req) || batch.institutionId !== student.institutionId) {
+        return sendError(res, 403, "That batch does not belong to this student's institution.");
+      }
+      updates.streamId = batch.streamId;
+    }
+    if (updates.email !== undefined) {
+      if (!isValidEmail(updates.email)) return sendError(res, 400, "Email is not a valid email address.");
+      updates.email = updates.email.trim().toLowerCase();
+      if (updates.email !== student.email && (await findAccountByEmail(updates.email))) {
+        return sendError(res, 409, `An account with email "${updates.email}" already exists.`);
+      }
+    }
+    if (updates.isActive !== undefined) updates.isActive = !!updates.isActive;
+    if (updates.isActive === true && student.platformSuspended) {
+      return sendError(res, 409, "This account can't be activated right now. Contact platform support.");
+    }
+    Object.assign(student, updates);
     await student.save();
+    if (updates.isActive === false) await revokeAllSessions(student._id, "student");
 
     await recordAudit({ req, action: "student.updated", resource: "Student", resourceId: student._id, details: `Updated student "${student.name}"` });
 
@@ -349,7 +494,7 @@ const updateStudent = async (req, res) => {
     delete result.password;
     return sendSuccess(res, 200, "Student updated", { student: result });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -360,11 +505,12 @@ const deleteStudent = async (req, res) => {
     if (!sameInstitution(student, req)) return sendError(res, 403, "Not authorized to delete this student.");
 
     await Student.findByIdAndDelete(req.params.id);
+    await cascadeDeleteStudent(student._id);
 
-    await recordAudit({ req, action: "student.deleted", resource: "Student", resourceId: req.params.id, details: `Deleted student "${student.name}"`, status: "warning" });
+    await recordAudit({ req, action: "student.deleted", resource: "Student", resourceId: req.params.id, details: `Deleted student "${student.name}" and their academic records`, status: "warning" });
     return sendSuccess(res, 200, "Student deleted");
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -379,18 +525,21 @@ const createFaculty = async (req, res) => {
   try {
     const { name, employeeId, email, department, designation, specialization, subjectIds, batchIds } = req.body;
 
-    if (!name || !email) return sendError(res, 400, "Faculty name and email are required.");
+    if (typeof name !== "string" || !name.trim() || typeof email !== "string" || !email.trim()) {
+      return sendError(res, 400, "Faculty name and email are required.");
+    }
+    if (!isValidEmail(email)) return sendError(res, 400, "Email is not a valid email address.");
 
     const normalizedEmail = email.trim().toLowerCase();
-    const existing = await Faculty.findOne({ email: normalizedEmail });
-    if (existing) return sendError(res, 409, `A faculty member with email "${normalizedEmail}" already exists.`);
+    if (await findAccountByEmail(normalizedEmail)) return sendError(res, 409, `An account with email "${normalizedEmail}" already exists.`);
 
-    const tempPassword = crypto.randomBytes(6).toString("hex");
+    const tempPassword = generateTempPassword();
 
     const faculty = await Faculty.create({
       name: name.trim(),
       email: normalizedEmail,
       password: tempPassword,
+      mustChangePassword: true,
       employeeId: employeeId || null,
       department: department || null,
       designation: designation || null,
@@ -440,7 +589,7 @@ const createFaculty = async (req, res) => {
       }
     }
 
-    await sendWelcomeEmail({
+    const emailResult = await sendWelcomeEmail({
       name: faculty.name,
       email: faculty.email,
       password: tempPassword,
@@ -453,17 +602,22 @@ const createFaculty = async (req, res) => {
       action: "faculty.created",
       resource: "Faculty",
       resourceId: faculty._id,
-      details: `Created faculty "${faculty.name}", welcome email sent to ${faculty.email}`,
+      details: `Created faculty "${faculty.name}" with login ${faculty.email}`,
     });
 
     const result = toId(faculty);
     delete result.password;
-    return sendSuccess(res, 201, "Faculty created and welcome email sent.", { faculty: result });
+    return sendSuccess(res, 201, emailResult.success ? "Faculty created and welcome email sent." : "Faculty created. The welcome email could not be sent — share the temporary password securely.", {
+      faculty: result,
+      credentials: { email: faculty.email, temporaryPassword: tempPassword },
+    });
   } catch (err) {
     if (err.code === 11000) return sendError(res, 409, "A faculty member with this email already exists.");
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
+
+const FACULTY_EDITABLE = ["name", "email", "employeeId", "department", "designation", "specialization", "isActive", "avatar"];
 
 const updateFaculty = async (req, res) => {
   try {
@@ -471,9 +625,21 @@ const updateFaculty = async (req, res) => {
     if (!faculty) return sendError(res, 404, "Faculty not found.");
     if (!sameInstitution(faculty, req)) return sendError(res, 403, "Not authorized to modify this faculty member.");
 
-    const { password, institutionId, ...safeUpdates } = req.body;
-    Object.assign(faculty, safeUpdates);
+    const updates = statusToIsActive(req.body, pick(req.body, FACULTY_EDITABLE));
+    if (updates.email !== undefined) {
+      if (!isValidEmail(updates.email)) return sendError(res, 400, "Email is not a valid email address.");
+      updates.email = updates.email.trim().toLowerCase();
+      if (updates.email !== faculty.email && (await findAccountByEmail(updates.email))) {
+        return sendError(res, 409, `An account with email "${updates.email}" already exists.`);
+      }
+    }
+    if (updates.isActive !== undefined) updates.isActive = !!updates.isActive;
+    if (updates.isActive === true && faculty.platformSuspended) {
+      return sendError(res, 409, "This account can't be activated right now. Contact platform support.");
+    }
+    Object.assign(faculty, updates);
     await faculty.save();
+    if (updates.isActive === false) await revokeAllSessions(faculty._id, "faculty");
 
     await recordAudit({ req, action: "faculty.updated", resource: "Faculty", resourceId: faculty._id, details: `Updated faculty "${faculty.name}"` });
 
@@ -481,7 +647,7 @@ const updateFaculty = async (req, res) => {
     delete result.password;
     return sendSuccess(res, 200, "Faculty updated", { faculty: result });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -492,11 +658,19 @@ const deleteFaculty = async (req, res) => {
     if (!sameInstitution(faculty, req)) return sendError(res, 403, "Not authorized to delete this faculty member.");
 
     await Faculty.findByIdAndDelete(req.params.id);
+    // Their teaching assignments and scheduled classes would otherwise
+    // point at a faculty member who no longer exists.
+    const facultyId = faculty._id.toString();
+    await Promise.all([
+      SubjectAssignment.deleteMany({ facultyId }),
+      TimetableEntry.deleteMany({ facultyId }),
+      revokeAllSessions(faculty._id, "faculty"),
+    ]);
 
-    await recordAudit({ req, action: "faculty.deleted", resource: "Faculty", resourceId: req.params.id, details: `Deleted faculty "${faculty.name}"`, status: "warning" });
+    await recordAudit({ req, action: "faculty.deleted", resource: "Faculty", resourceId: req.params.id, details: `Deleted faculty "${faculty.name}" and their subject assignments`, status: "warning" });
     return sendSuccess(res, 200, "Faculty deleted");
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -506,14 +680,17 @@ const deleteFaculty = async (req, res) => {
 
 const createStaff = async (req, res) => {
   try {
-    const { name, employeeId, email, department } = req.body;
-    if (!name || !email) return sendError(res, 400, "Staff name and email are required.");
+    const { name, employeeId, email, department, role } = req.body;
+    if (typeof name !== "string" || !name.trim() || typeof email !== "string" || !isValidEmail(email)) {
+      return sendError(res, 400, "Staff name and a valid email are required.");
+    }
+    if (role !== undefined && (typeof role !== "string" || role.length > 60)) return sendError(res, 400, "Role must be text of at most 60 characters.");
 
     const normalizedEmail = email.trim().toLowerCase();
     const existing = await Staff.findOne({ email: normalizedEmail });
     if (existing) return sendError(res, 409, `A staff member with email "${normalizedEmail}" already exists.`);
 
-    const staff = await Staff.create(withInstitution({ name: name.trim(), email: normalizedEmail, employeeId, department }, req));
+    const staff = await Staff.create(withInstitution({ name: name.trim(), email: normalizedEmail, employeeId, department, role: role?.trim() || "staff" }, req));
 
     await recordAudit({ req, action: "staff.created", resource: "Staff", resourceId: staff._id, details: `Created staff "${staff.name}"` });
 
@@ -522,7 +699,7 @@ const createStaff = async (req, res) => {
     return sendSuccess(res, 201, "Staff created", { staff: result });
   } catch (err) {
     if (err.code === 11000) return sendError(res, 409, "A staff member with this email already exists.");
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -562,7 +739,7 @@ const getStaffPerformanceOverview = async (req, res) => {
 
     return sendSuccess(res, 200, "Staff performance overview fetched", { staff: overview });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -612,7 +789,7 @@ const createStaffPerformanceReview = async (req, res) => {
 
     return sendSuccess(res, 201, "Review recorded", { review: { id: review._id.toString(), overallScore } });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -655,7 +832,7 @@ const getFacultyRatingsOverview = async (req, res) => {
 
     return sendSuccess(res, 200, "Faculty ratings overview fetched", { faculty: overview });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -666,13 +843,17 @@ const getFacultyRatingsOverview = async (req, res) => {
 const createTimeSlot = async (req, res) => {
   try {
     const { name, startTime, endTime, order } = req.body;
-    if (!name?.trim() || !startTime || !endTime) {
+    if (typeof name !== "string" || !name.trim() || !startTime || !endTime) {
       return sendError(res, 400, "name, startTime, and endTime are required.");
     }
-    const slot = await TimeSlot.create(withInstitution({ name: name.trim(), startTime, endTime, order: order ?? 0 }, req));
+    const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+    if (!HHMM.test(startTime) || !HHMM.test(endTime)) return sendError(res, 400, "startTime and endTime must be in HH:MM (24-hour) format.");
+    if (endTime <= startTime) return sendError(res, 400, "endTime must be after startTime.");
+    const slot = await TimeSlot.create(withInstitution({ name: name.trim(), startTime, endTime, order: Number(order) || 0 }, req));
+    await recordAudit({ req, action: "timetable.slot_created", resource: "TimeSlot", resourceId: slot._id, details: `Created period "${slot.name}" (${startTime}–${endTime})` });
     return sendSuccess(res, 201, "Time slot created", { timeSlot: { id: slot._id.toString(), name: slot.name, startTime, endTime, order: slot.order } });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -688,8 +869,19 @@ const createTimetableEntry = async (req, res) => {
       return sendError(res, 400, "batchId, subjectId, facultyId, dayOfWeek, and timeSlotId are all required.");
     }
 
-    const isRealAssignment = await SubjectAssignment.exists({ facultyId, subjectId, batchId });
-    if (!isRealAssignment) return sendError(res, 403, "This faculty member isn't assigned to teach this subject for this batch.");
+    const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    if (!DAYS.includes(dayOfWeek)) return sendError(res, 400, `dayOfWeek must be one of ${DAYS.join(", ")}.`);
+
+    const [assignment, slot] = await Promise.all([
+      SubjectAssignment.findOne({ facultyId, subjectId, batchId }),
+      TimeSlot.findById(timeSlotId),
+    ]);
+    if (!assignment || !sameInstitution(assignment, req)) return sendError(res, 403, "This faculty member isn't assigned to teach this subject for this batch.");
+    if (!slot || !sameInstitution(slot, req)) return sendError(res, 400, "The selected time slot does not exist.");
+
+    // The same teacher can't be in two rooms at once.
+    const facultyClash = await TimetableEntry.findOne({ facultyId, dayOfWeek, timeSlotId });
+    if (facultyClash) return sendError(res, 409, "This faculty member already teaches another class in this slot.");
 
     const clash = await TimetableEntry.findOne({ batchId, dayOfWeek, timeSlotId });
     if (clash) return sendError(res, 409, "This batch already has a class scheduled in this slot.");
@@ -708,7 +900,7 @@ const createTimetableEntry = async (req, res) => {
 
     return sendSuccess(res, 201, "Class scheduled", { entry: { id: entry._id.toString(), batchId, subjectId, facultyId, dayOfWeek, timeSlotId, room: room || "", semester: semester || 1, academicYear: academicYear || "2025-26" } });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -721,7 +913,7 @@ const deleteTimetableEntry = async (req, res) => {
     await TimetableEntry.findByIdAndDelete(req.params.id);
     return sendSuccess(res, 200, "Class removed");
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -731,8 +923,12 @@ const updateStaff = async (req, res) => {
     if (!staff) return sendError(res, 404, "Staff not found.");
     if (!sameInstitution(staff, req)) return sendError(res, 403, "Not authorized to modify this staff member.");
 
-    const { password, institutionId, ...safeUpdates } = req.body;
-    Object.assign(staff, safeUpdates);
+    const updates = pick(req.body, ["name", "email", "employeeId", "department", "role", "status", "profileImage", "isActive"]);
+    if (updates.email !== undefined) {
+      if (!isValidEmail(updates.email)) return sendError(res, 400, "Email is not a valid email address.");
+      updates.email = updates.email.trim().toLowerCase();
+    }
+    Object.assign(staff, updates);
     await staff.save();
 
     await recordAudit({ req, action: "staff.updated", resource: "Staff", resourceId: staff._id, details: `Updated staff "${staff.name}"` });
@@ -741,7 +937,7 @@ const updateStaff = async (req, res) => {
     delete result.password;
     return sendSuccess(res, 200, "Staff updated", { staff: result });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -756,7 +952,7 @@ const deleteStaff = async (req, res) => {
     await recordAudit({ req, action: "staff.deleted", resource: "Staff", resourceId: req.params.id, details: `Deleted staff "${staff.name}"`, status: "warning" });
     return sendSuccess(res, 200, "Staff deleted");
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -814,7 +1010,7 @@ const createSubjectAssignment = async (req, res) => {
 
     return sendSuccess(res, 201, "Faculty assigned", { assignment: toId(assignment) });
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 
@@ -837,7 +1033,7 @@ const deleteSubjectAssignment = async (req, res) => {
 
     return sendSuccess(res, 200, "Assignment removed");
   } catch (err) {
-    return sendError(res, 500, err.message);
+    return sendServerError(res, err);
   }
 };
 

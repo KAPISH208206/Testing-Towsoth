@@ -141,7 +141,7 @@ export function AttendanceManagement() {
               <Calendar className="w-5 h-5 text-[#6b7280]" />
               <p className="text-[11px] text-[#6b7280] uppercase tracking-wider">Avg Attendance</p>
             </div>
-            <p className="text-[28px] text-[#111827]">{batchSummary.avgAttendance}%</p>
+            <p className="text-[28px] text-[#111827]">{batchSummary.avgAttendance === null ? '—' : `${batchSummary.avgAttendance}%`}</p>
           </div>
 
           <div className="bg-white border border-[#d1d5db] p-4">
@@ -257,12 +257,13 @@ export function AttendanceManagement() {
                     <td className="px-5 py-4 align-middle">
                       <div className="flex items-center justify-center">
                         <span className={`text-[15px] ${
+                          record.attendancePercentage === null ? 'text-[#9ca3af]' :
                           record.attendancePercentage >= 95 ? 'text-[#059669]' :
                           record.attendancePercentage >= 85 ? 'text-[#3b82f6]' :
                           record.attendancePercentage >= 75 ? 'text-[#d97706]' :
                           'text-[#dc2626]'
                         }`}>
-                          {record.attendancePercentage}%
+                          {record.attendancePercentage === null ? '—' : `${record.attendancePercentage}%`}
                         </span>
                       </div>
                     </td>
@@ -322,6 +323,8 @@ export function AttendanceManagement() {
                             ? 'bg-[#dbeafe] border-[#93c5fd] text-[#3b82f6]'
                             : record.status === 'Warning'
                             ? 'bg-[#fef3c7] border-[#fcd34d] text-[#d97706]'
+                            : record.status === 'No data'
+                            ? 'bg-[#f3f4f6] border-[#d1d5db] text-[#6b7280]'
                             : 'bg-[#fee2e2] border-[#fca5a5] text-[#dc2626]'
                         }`}>
                           {record.status}
