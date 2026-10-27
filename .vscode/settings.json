@@ -1,0 +1,8 @@
+{
+    "chat.tools.terminal.autoApprove": {
+        "/^if \\(Test-Path backend\\\\tests\\\\e2e-api\\.mjs\\) \\{ Get-Content backend\\\\tests\\\\e2e-api\\.mjs \\}; Write-Output '--- test files ---'; Get-ChildItem backend\\\\tests -File \\| Select-Object -ExpandProperty FullName$/": {
+            "approve": true,
+            "matchCommandLine": true
+        }
+    }
+}

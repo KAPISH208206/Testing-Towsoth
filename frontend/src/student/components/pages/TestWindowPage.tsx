@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { EnterpriseTestWindow, TestAnalyticsPage, type TestResults } from '@/features/subjects/components';
-import { submitTestResult } from '@/services/testService';
+import { getQuestionsForTest, submitTestResult } from '@/services/testService';
 import { ROUTES } from '@/shared/config/routes';
 
 function getParam(searchParams: URLSearchParams, key: string, fallback: string) {
@@ -15,9 +15,26 @@ export function TestWindowPage() {
   const [testResults, setTestResults] = useState<TestResults | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [questions, setQuestions] = useState<any[]>([]);
+  const [isLoadingQuestions, setIsLoadingQuestions] = useState(true);
 
   const subject = getParam(searchParams, 'subject', 'Physics');
   const topic = getParam(searchParams, 'topic', 'Practice Test');
+
+  useEffect(() => {
+    const loadQuestions = async () => {
+      setIsLoadingQuestions(true);
+      try {
+        const items = await getQuestionsForTest(subject, topic);
+        setQuestions(items);
+      } catch {
+        setQuestions([]);
+      } finally {
+        setIsLoadingQuestions(false);
+      }
+    };
+    void loadQuestions();
+  }, [subject, topic]);
 
   const returnTo = useMemo(() => {
     const candidate = searchParams.get('returnTo');
@@ -53,6 +70,8 @@ export function TestWindowPage() {
               .map((q) => q.topic)
           )
         ),
+        questions: results.questions,
+        answers: results.answers,
       });
     } catch (err) {
       // Don't block the student from seeing their results just because the
@@ -63,6 +82,10 @@ export function TestWindowPage() {
       setIsSaving(false);
     }
   };
+
+  if (isLoadingQuestions) {
+    return <div className="p-6 text-sm text-slate-600">Loading question bank…</div>;
+  }
 
   if (testResults) {
     return (
@@ -102,6 +125,7 @@ export function TestWindowPage() {
       topic={topic}
       onBack={() => navigate(returnTo)}
       onSubmit={handleTestSubmit}
+      questions={questions}
     />
   );
 }

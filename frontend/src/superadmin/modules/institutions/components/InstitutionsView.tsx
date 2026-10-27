@@ -168,6 +168,13 @@ export function InstitutionsView({
               </p>
             </div>
             <div className="flex gap-2">
+              <button
+                onClick={() => setShowAddWizard(true)}
+                className="px-3 py-2 bg-[#1e40af] rounded text-[12px] text-white hover:bg-[#1e3a8a] transition-colors font-medium flex items-center gap-1.5"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                 Add Institution
+              </button>
               {currentInstitution.status === "active" && (
                 <button
                   onClick={() => setShowSuspendModal(true)}

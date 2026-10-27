@@ -78,6 +78,25 @@ interface RecentResultApiItem {
   topicBreakdown?: TopicBreakdownItem[]; weakConcepts?: string[]; fixPlanGenerated?: boolean;
 }
 
+export interface QuestionBankQuestion {
+  id: string;
+  number: number;
+  text: string;
+  options: string[];
+  correctAnswer: number;
+  topic: string;
+  difficulty: "Easy" | "Medium" | "Hard";
+  explanation: string;
+}
+
+export async function getQuestionsForTest(subjectName: string, topicName?: string): Promise<QuestionBankQuestion[]> {
+  const params = new URLSearchParams({ subjectName });
+  if (topicName) params.set('topicName', topicName);
+
+  const res = await api.get<ApiResponse<{ questions: QuestionBankQuestion[] }>>(`/tests/questions?${params.toString()}`);
+  return res.data.questions || [];
+}
+
 export async function getRecentTestResults(limit = 20): Promise<RecentTestResult[]> {
   const res = await api.get<ApiResponse<{ results: RecentResultApiItem[] }>>(`/tests/recent?limit=${limit}`);
   return res.data.results.map((r) => ({
@@ -126,7 +145,7 @@ export async function getCompletedTests() {
 export async function submitTestResult(payload: {
   testName: string;
   subjectName: string;
-  score: number;
+  score?: number;
   testType?: string;
   maxScore?: number;
   percentile?: number;
@@ -136,6 +155,8 @@ export async function submitTestResult(payload: {
   marksLostReason?: string;
   topicBreakdown?: TopicBreakdownItem[];
   weakConcepts?: string[];
+  questions?: QuestionBankQuestion[];
+  answers?: Array<{ questionId: string; selectedAnswer: number | null; isBookmarked?: boolean; timeSpent?: number }>;
 }) {
   const res = await api.post<ApiResponse<{ testResult: CompletedTestItem; fixPlan: object | null }>>(
     "/tests/submit",

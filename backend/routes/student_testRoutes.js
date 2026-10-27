@@ -7,6 +7,7 @@ const {
   getUpcomingTests,
   getCompletedTests,
   getRecentResults,
+  getQuestionBank,
   submitTestResult,
   getFixPlan,
   listFixPlans,
@@ -14,6 +15,7 @@ const {
 } = require("../controllers/testController");
 
 router.get("/pyq-sets", protect, requireStudent, getPYQSets);
+router.get("/questions", protect, requireStudent, getQuestionBank);
 router.get("/upcoming", protect, requireStudent, getUpcomingTests);
 router.get("/completed", protect, requireStudent, getCompletedTests);
 router.get("/recent", protect, requireStudent, getRecentResults);

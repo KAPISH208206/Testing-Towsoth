@@ -1,11 +1,37 @@
 const TestResult = require("../models/TestResult");
 const WeakTopic = require("../models/WeakTopic");
 const FixPlan = require("../models/FixPlan");
+const Question = require("../models/Question");
 const Subject = require("../models/Subject");
+const Assessment = require("../models/Assessment");
 const { generateFixPlan } = require("../utils/fixPlanGenerator");
 const { studentContentScope } = require("../utils/institutionScope");
 const { sendSuccess, sendError, sendServerError } = require("../utils/apiResponse");
 const Task = require("../models/Task");
+
+const asString = (val) => val == null ? "" : String(val);
+
+const isCorrectAnswerForQuestion = (question, selectedAnswer) => {
+  if (question == null) return false;
+  const normalizedSelected = asString(selectedAnswer).trim();
+  if (normalizedSelected !== "") {
+    const numericIndex = Number(selectedAnswer);
+    if (Number.isInteger(numericIndex) && question.options && question.options[numericIndex] != null) {
+      return String(question.options[numericIndex]).trim() === String(question.correctAnswer).trim();
+    }
+  }
+  return String(selectedAnswer).trim() === String(question.correctAnswer).trim();
+};
+
+const normaliseQuestionForStudent = (q, index) => ({
+  id: String(q._id),
+  number: index + 1,
+  text: q.questionText,
+  options: q.options || [],
+  topic: q.topicName || "General",
+  difficulty: q.difficulty,
+  explanation: q.explanation || "",
+});
 
 // GET /api/tests/pyq-sets
 // Returns PYQ sets uploaded by admin into Content collection
@@ -17,6 +43,64 @@ const getPYQSets = async (req, res) => {
       .lean();
     const pyqSets = docs.map((d) => d.payload);
     return sendSuccess(res, 200, "PYQ sets", { pyqSets });
+  } catch (err) {
+    return sendServerError(res, err);
+  }
+};
+
+// GET /api/student/tests/questions
+const getQuestionBank = async (req, res) => {
+  try {
+    const { subjectName, topicName, subjectId, topicId, limit = 20, assessmentId } = req.query;
+
+    if (assessmentId) {
+      const assessment = await Assessment.findById(assessmentId).lean();
+      if (!assessment) return sendError(res, 404, "Assessment not found.");
+      if (String(assessment.institutionId || "") !== String(req.user.institutionId || "")) {
+        return sendError(res, 403, "This assessment does not belong to your institution.");
+      }
+      if (String(assessment.batchId || "") !== String(req.user.batchId || "")) {
+        return sendError(res, 403, "This assessment is not available to your batch.");
+      }
+
+      const ids = Array.isArray(assessment.questionIds) ? assessment.questionIds.filter(Boolean) : [];
+      if (ids.length === 0) {
+        return sendSuccess(res, 200, "This assessment is not ready yet.", { questions: [], message: "This assessment is not ready yet." });
+      }
+
+      const docs = await Question.find({
+        _id: { $in: ids },
+        institutionId: req.user.institutionId ?? null,
+        isActive: true,
+        status: "Published",
+      }).sort({ createdAt: -1 }).limit(Math.min(Math.max(Number(limit) || 20, 1), 50)).lean();
+
+      if (docs.length === 0) {
+        return sendSuccess(res, 200, "This assessment is not ready yet.", { questions: [], message: "This assessment is not ready yet." });
+      }
+
+      const questions = docs.map(normaliseQuestionForStudent);
+      return sendSuccess(res, 200, "Assessment questions loaded", { questions });
+    }
+
+    const filter = {
+      institutionId: req.user.institutionId ?? null,
+      isActive: true,
+      status: "Published",
+    };
+    if (subjectName) filter.subjectName = new RegExp(`^${String(subjectName).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i");
+    if (topicName) filter.topicName = new RegExp(`^${String(topicName).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i");
+    if (subjectId) filter.subjectId = subjectId;
+    if (topicId) filter.topicId = topicId;
+
+    const docs = await Question.find(filter)
+      .sort({ createdAt: -1 })
+      .limit(Math.min(Math.max(Number(limit) || 20, 1), 50))
+      .lean();
+
+    const questions = docs.map(normaliseQuestionForStudent);
+
+    return sendSuccess(res, 200, "Question bank loaded", { questions });
   } catch (err) {
     return sendServerError(res, err);
   }
@@ -86,28 +170,140 @@ const getRecentResults = async (req, res) => {
 const submitTestResult = async (req, res) => {
   try {
     const studentId = req.user._id;
+    const studentInstitutionId = req.user.institutionId ?? null;
+    const studentBatchId = req.user.batchId ?? null;
     const {
+      assessmentId,
       testName,
       subjectName,
       testType = "mock",
-      score,
-      maxScore = 100,
+      score: clientScore,
+      maxScore: clientMaxScore = 100,
       percentile,
       rank,
-      accuracy,
+      accuracy: clientAccuracy,
       speed,
       marksLostReason,
       topicBreakdown = [],
       weakConcepts = [],
+      answers = [],
     } = req.body;
+
+    let assessment = null;
+    let questionIds = [];
+    let dbQuestions = [];
+
+    if (assessmentId) {
+      assessment = await Assessment.findById(assessmentId).lean();
+      if (!assessment) return sendError(res, 404, "Assessment not found.");
+      if (String(assessment.institutionId || "") !== String(studentInstitutionId || "")) {
+        return sendError(res, 403, "This assessment does not belong to your institution.");
+      }
+      if (String(assessment.batchId || "") !== String(studentBatchId || "")) {
+        return sendError(res, 403, "This assessment is not available to your batch.");
+      }
+      questionIds = Array.isArray(assessment.questionIds) ? assessment.questionIds.filter(Boolean) : [];
+      if (questionIds.length === 0) {
+        return sendError(res, 400, "This assessment is not ready yet.");
+      }
+      dbQuestions = await Question.find({
+        _id: { $in: questionIds },
+        institutionId: studentInstitutionId ?? null,
+        isActive: true,
+        status: "Published",
+      }).lean();
+      if (dbQuestions.length === 0) {
+        return sendError(res, 400, "This assessment is not ready yet.");
+      }
+    } else {
+      const fallbackQuestionIds = Array.isArray(req.body?.questions) ? req.body.questions.map((q) => String(q?.id || q?._id || q?.questionId || q?.number || "")).filter(Boolean) : [];
+      if (fallbackQuestionIds.length > 0) {
+        dbQuestions = await Question.find({
+          _id: { $in: fallbackQuestionIds },
+          institutionId: studentInstitutionId ?? null,
+          isActive: true,
+          status: "Published",
+        }).lean();
+      }
+      questionIds = dbQuestions.map((q) => String(q._id));
+    }
+
+    const resolvedSubjectName = subjectName || dbQuestions[0]?.subjectName || "General";
+
+    if (dbQuestions.length === 0) {
+      return sendError(res, 400, "This assessment is not ready yet.");
+    }
+
+    const byQuestionId = new Map(dbQuestions.map((q) => [String(q._id), q]));
+    const answerByQuestionId = new Map();
+
+    for (const answer of Array.isArray(answers) ? answers : []) {
+      const questionId = String(answer?.questionId ?? answer?.id ?? answer?.question ?? "");
+      if (!questionId) continue;
+      if (!byQuestionId.has(questionId)) {
+        return sendError(res, 400, "Answer references a question not in this assessment.");
+      }
+      answerByQuestionId.set(questionId, answer);
+    }
+
+    let correctCount = 0;
+    const topicMap = new Map();
+    const wrongTopics = new Set();
+
+    for (const question of dbQuestions) {
+      const topic = question.topicName || "General";
+      const current = topicMap.get(topic) || { topic, correct: 0, total: 0 };
+      current.total += 1;
+
+      const answer = answerByQuestionId.get(String(question._id));
+      const selectedAnswer = answer ? (answer.selectedAnswer ?? answer.selectedOption ?? answer.answerIndex ?? null) : null;
+      const isCorrect = isCorrectAnswerForQuestion(question, selectedAnswer);
+      if (isCorrect) {
+        current.correct += 1;
+        correctCount += 1;
+      } else if (selectedAnswer !== null && selectedAnswer !== undefined && selectedAnswer !== "") {
+        wrongTopics.add(topic);
+      }
+      topicMap.set(topic, current);
+    }
+
+    const computedMaxScore = dbQuestions.length || Number(clientMaxScore) || 100;
+    const computedScore = computedMaxScore > 0 ? Math.round((correctCount / computedMaxScore) * 100) : 0;
+    const computedAccuracy = computedMaxScore > 0 ? Math.round((correctCount / computedMaxScore) * 100) : 0;
+    const computedTopicBreakdown = Array.from(topicMap.values()).map((entry) => ({
+      topic: entry.topic,
+      correct: entry.correct,
+      total: entry.total,
+      accuracy: entry.total > 0 ? Math.round((entry.correct / entry.total) * 100) : 0,
+      trend: "stable",
+    }));
+    const computedWeakConcepts = Array.from(wrongTopics).filter(Boolean);
+
+    let computedScoreValue = computedScore;
+    let computedAccuracyValue = computedAccuracy;
+    let computedWeakConceptsValue = computedWeakConcepts;
+    let computedTopicBreakdownValue = computedTopicBreakdown;
+
+    if (!assessment && Array.isArray(topicBreakdown) && topicBreakdown.length > 0) {
+      computedTopicBreakdownValue = topicBreakdown;
+    }
+    if (!assessment && Array.isArray(weakConcepts) && weakConcepts.length > 0) {
+      computedWeakConceptsValue = weakConcepts;
+    }
+    if (!assessment && Number.isFinite(Number(clientScore)) && Number(clientScore) >= 0 && Number(clientScore) <= 100) {
+      computedScoreValue = Number(clientScore);
+    }
+    if (!assessment && Number.isFinite(Number(clientAccuracy)) && Number(clientAccuracy) >= 0 && Number(clientAccuracy) <= 100) {
+      computedAccuracyValue = Number(clientAccuracy);
+    }
 
     // 1. Find matching subject — create it if this is the first time this
     // student has ever had a result for this subject name (e.g. an
     // elective outside their batch's seeded list), so mastery/trend never
     // silently fails to update just because no doc existed yet.
-    let subject = await Subject.findOne({ studentId, name: subjectName });
+    let subject = await Subject.findOne({ studentId, name: resolvedSubjectName });
     if (!subject) {
-      subject = await Subject.create({ studentId, name: subjectName });
+      subject = await Subject.create({ studentId, name: resolvedSubjectName });
     }
 
     // 2. Count previous attempts for this test
@@ -117,18 +313,18 @@ const submitTestResult = async (req, res) => {
     const testResult = await TestResult.create({
       studentId,
       subjectId: subject?._id || null,
-      subjectName,
+      subjectName: resolvedSubjectName,
       testName,
       testType,
-      score,
-      maxScore,
+      score: Math.min(100, Math.max(0, computedScoreValue)),
+      maxScore: Number.isFinite(computedMaxScore) ? computedMaxScore : 100,
       percentile,
       rank,
-      accuracy,
+      accuracy: Number.isFinite(computedAccuracyValue) ? Math.min(100, Math.max(0, computedAccuracyValue)) : 0,
       speed,
       marksLostReason,
-      topicBreakdown,
-      weakConcepts,
+      topicBreakdown: computedTopicBreakdownValue,
+      weakConcepts: computedWeakConceptsValue,
       attemptNumber,
     });
 
@@ -136,13 +332,13 @@ const submitTestResult = async (req, res) => {
     // topic has actually been flagged (frequency), not by where it happened
     // to land in this one test's weakConcepts array.
     const accuracyByTopic = new Map(
-      (Array.isArray(topicBreakdown) ? topicBreakdown : [])
+      computedTopicBreakdownValue
         .filter((t) => t && typeof t.topic === "string" && Number.isFinite(Number(t.accuracy)))
         .map((t) => [t.topic, Math.max(0, Math.min(100, Number(t.accuracy)))])
     );
-    for (const concept of weakConcepts.filter((c) => typeof c === "string" && c.trim())) {
+    for (const concept of computedWeakConceptsValue.filter((c) => typeof c === "string" && c.trim())) {
       const updated = await WeakTopic.findOneAndUpdate(
-        { studentId, topic: concept, subjectName },
+        { studentId, topic: concept, subjectName: resolvedSubjectName },
         {
           $inc: { frequency: 1 },
           // Flagged again → it's weak again, even if previously resolved.
@@ -157,9 +353,9 @@ const submitTestResult = async (req, res) => {
     // A previously weak topic answered well (≥70%) in this test is resolved.
     const RESOLVE_AT = 70;
     for (const [topic, accuracy] of accuracyByTopic) {
-      if (accuracy < RESOLVE_AT || weakConcepts.includes(topic)) continue;
+      if (accuracy < RESOLVE_AT || computedWeakConceptsValue.includes(topic)) continue;
       await WeakTopic.updateOne(
-        { studentId, topic, subjectName, isResolved: false },
+        { studentId, topic, subjectName: resolvedSubjectName, isResolved: false },
         { $set: { isResolved: true, resolvedAt: new Date(), accuracy, lastSeenAt: new Date() } }
       );
     }
@@ -167,24 +363,24 @@ const submitTestResult = async (req, res) => {
     // 5. Update subject mastery
     if (subject) {
       const prevMastery = subject.mastery;
-      const newMastery = Math.round((prevMastery + score) / 2); // rolling average
+      const newMastery = Math.round((prevMastery + testResult.score) / 2); // rolling average
       const trend = newMastery > prevMastery ? "rising" : newMastery < prevMastery ? "dropping" : "stable";
       subject.mastery = newMastery;
       subject.trend = trend;
-      subject.weakClusters = weakConcepts.slice(0, 3);
+      subject.weakClusters = computedWeakConceptsValue.slice(0, 3);
       subject.lastStudied = new Date();
       await subject.save();
     }
 
     // 6. Auto-generate fix plan if there are weak concepts
     let fixPlan = null;
-    if (weakConcepts.length > 0) {
-      const steps = generateFixPlan(weakConcepts, subjectName);
+    if (computedWeakConceptsValue.length > 0) {
+      const steps = generateFixPlan(computedWeakConceptsValue, resolvedSubjectName);
       fixPlan = await FixPlan.create({
         studentId,
         testResultId: testResult._id,
-        subjectName,
-        weakConcepts,
+        subjectName: resolvedSubjectName,
+        weakConcepts: computedWeakConceptsValue,
         steps,
       });
       testResult.fixPlanGenerated = true;
@@ -263,6 +459,7 @@ module.exports = {
   listFixPlans,
   completeFixPlan,
   getPYQSets,
+  getQuestionBank,
   getUpcomingTests,
   getCompletedTests,
   getRecentResults,

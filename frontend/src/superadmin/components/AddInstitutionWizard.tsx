@@ -55,7 +55,11 @@ export function AddInstitutionWizard({ isOpen, onClose }: AddInstitutionWizardPr
   useEffect(() => {
     if (formData.planId === null && plans.length > 0) {
       const defaultPlan = plans.find(p => p.tier === "pro") ?? plans[0];
-      setFormData(prev => ({ ...prev, planId: defaultPlan.id, featuresEnabled: defaultPlan.features }));
+      setFormData(prev => ({
+        ...prev,
+        planId: defaultPlan.id,
+        featuresEnabled: defaultPlan.features.filter(feature => PLATFORM_FEATURE_IDS.includes(feature)),
+      }));
     }
   }, [plans, formData.planId]);
 

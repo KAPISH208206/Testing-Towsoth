@@ -22,6 +22,7 @@ export interface TestAnswer {
 interface EnterpriseTestWindowProps {
   subject: string;
   topic: string;
+  questions?: Question[];
   onBack: () => void;
   onSubmit: (results: TestResults) => void;
 }
@@ -43,7 +44,7 @@ export interface TestResults {
   difficulty: string;
 }
 
-export function EnterpriseTestWindow({ subject, topic, onBack, onSubmit }: EnterpriseTestWindowProps) {
+export function EnterpriseTestWindow({ subject, topic, questions: providedQuestions = [], onBack, onSubmit }: EnterpriseTestWindowProps) {
   const [isPhoneViewport, setIsPhoneViewport] = useState(() => window.innerWidth < 768);
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
   const [answers, setAnswers] = useState<TestAnswer[]>([]);
@@ -52,168 +53,22 @@ export function EnterpriseTestWindow({ subject, topic, onBack, onSubmit }: Enter
   const [showSubmitConfirm, setShowSubmitConfirm] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(() => Boolean(document.fullscreenElement));
 
-  const questions: Question[] = [
-    {
-      id: 'q1',
-      number: 1,
-      text: 'According to Faraday\'s law of electromagnetic induction, the induced EMF in a coil is directly proportional to:',
-      options: [
-        'The number of turns in the coil',
-        'The rate of change of magnetic flux',
-        'The resistance of the coil',
-        'The current flowing through the coil'
-      ],
-      correctAnswer: 1,
-      topic: 'Electromagnetic Induction',
-      difficulty: 'Medium',
-      explanation: 'Faraday\'s law states that induced EMF = -N(dΦ/dt), where N is the number of turns and dΦ/dt is the rate of change of magnetic flux.'
-    },
-    {
-      id: 'q2',
-      number: 2,
-      text: 'Lenz\'s law is a consequence of the law of conservation of:',
-      options: [
-        'Charge',
-        'Momentum',
-        'Energy',
-        'Angular momentum'
-      ],
-      correctAnswer: 2,
-      topic: 'Electromagnetic Induction',
-      difficulty: 'Easy',
-      explanation: 'Lenz\'s law ensures that the induced current opposes the change causing it, which is a consequence of energy conservation.'
-    },
-    {
-      id: 'q3',
-      number: 3,
-      text: 'A rectangular coil of 100 turns has an area of 0.1 m². If a magnetic field changes from 0.2 T to 0.8 T in 0.05 seconds, what is the magnitude of induced EMF?',
-      options: [
-        '60 V',
-        '120 V',
-        '180 V',
-        '240 V'
-      ],
-      correctAnswer: 1,
-      topic: 'Electromagnetic Induction',
-      difficulty: 'Hard',
-      explanation: 'EMF = N × ΔΦ/Δt = 100 × (0.8-0.2) × 0.1 / 0.05 = 100 × 0.6 × 0.1 / 0.05 = 120 V'
-    },
-    {
-      id: 'q4',
-      number: 4,
-      text: 'The direction of induced current in a conductor moving in a magnetic field can be determined by:',
-      options: [
-        'Right-hand thumb rule',
-        'Fleming\'s left-hand rule',
-        'Fleming\'s right-hand rule',
-        'Ampere\'s circuital law'
-      ],
-      correctAnswer: 2,
-      topic: 'Electromagnetic Induction',
-      difficulty: 'Easy',
-      explanation: 'Fleming\'s right-hand rule is used to determine the direction of induced current when a conductor moves in a magnetic field.'
-    },
-    {
-      id: 'q5',
-      number: 5,
-      text: 'Self-inductance of a coil depends on:',
-      options: [
-        'Current flowing through the coil only',
-        'Rate of change of current only',
-        'Number of turns and geometry of the coil',
-        'Resistance of the coil material'
-      ],
-      correctAnswer: 2,
-      topic: 'Electromagnetic Induction',
-      difficulty: 'Medium',
-      explanation: 'Self-inductance L is a property that depends on the physical characteristics of the coil: number of turns, area, length, and core material.'
-    },
-    {
-      id: 'q6',
-      number: 6,
-      text: 'The unit of magnetic flux is:',
-      options: [
-        'Tesla',
-        'Weber',
-        'Henry',
-        'Ampere'
-      ],
-      correctAnswer: 1,
-      topic: 'Electromagnetic Induction',
-      difficulty: 'Easy',
-      explanation: 'Magnetic flux is measured in Weber (Wb), where 1 Wb = 1 T⋅m².'
-    },
-    {
-      id: 'q7',
-      number: 7,
-      text: 'When the speed of a conductor moving through a uniform magnetic field is doubled, the induced EMF:',
-      options: [
-        'Remains the same',
-        'Becomes half',
-        'Becomes double',
-        'Becomes four times'
-      ],
-      correctAnswer: 2,
-      topic: 'Electromagnetic Induction',
-      difficulty: 'Medium',
-      explanation: 'Induced EMF = Bvl, where v is velocity. If velocity doubles, EMF also doubles (direct proportionality).'
-    },
-    {
-      id: 'q8',
-      number: 8,
-      text: 'A conducting loop is placed in a time-varying magnetic field. The induced EMF does NOT depend on:',
-      options: [
-        'Rate of change of magnetic field',
-        'Area of the loop',
-        'Number of turns',
-        'Resistance of the loop'
-      ],
-      correctAnswer: 3,
-      topic: 'Electromagnetic Induction',
-      difficulty: 'Hard',
-      explanation: 'EMF = -N(dΦ/dt) depends on N, area, and dB/dt, but not on resistance. Resistance affects current, not EMF.'
-    },
-    {
-      id: 'q9',
-      number: 9,
-      text: 'The phenomenon of electromagnetic induction was discovered by:',
-      options: [
-        'Michael Faraday',
-        'James Clerk Maxwell',
-        'Heinrich Lenz',
-        'Andre-Marie Ampere'
-      ],
-      correctAnswer: 0,
-      topic: 'Electromagnetic Induction',
-      difficulty: 'Easy',
-      explanation: 'Michael Faraday discovered electromagnetic induction in 1831.'
-    },
-    {
-      id: 'q10',
-      number: 10,
-      text: 'An AC generator works on the principle of:',
-      options: [
-        'Heating effect of current',
-        'Electromagnetic induction',
-        'Magnetic effect of current',
-        'Chemical effect of current'
-      ],
-      correctAnswer: 1,
-      topic: 'Electromagnetic Induction',
-      difficulty: 'Easy',
-      explanation: 'AC generators convert mechanical energy to electrical energy using the principle of electromagnetic induction.'
-    },
-  ];
+  const questions = providedQuestions;
 
   useEffect(() => {
+    if (questions.length === 0) {
+      setAnswers([]);
+      return;
+    }
+
     const initialAnswers: TestAnswer[] = questions.map((q) => ({
       questionId: q.id,
       selectedAnswer: null,
       isBookmarked: false,
-      timeSpent: 0
+      timeSpent: 0,
     }));
     setAnswers(initialAnswers);
-  }, []);
+  }, [questions]);
 
   useEffect(() => {
     const handleResize = () => {
@@ -271,6 +126,26 @@ export function EnterpriseTestWindow({ subject, topic, onBack, onSubmit }: Enter
     setShowFeedback(message);
     setTimeout(() => setShowFeedback(null), 2000);
   };
+
+  if (questions.length === 0) {
+    return (
+      <div className="min-h-[calc(100vh-64px)] p-6" style={{ background: '#FAFAFA' }}>
+        <div className="max-w-xl mx-auto rounded-xl border border-slate-200 bg-white p-8 shadow-sm">
+          <div className="text-sm font-bold uppercase tracking-wide text-slate-500">Assessment unavailable</div>
+          <h2 className="mt-3 text-2xl font-bold text-slate-900">No live questions are available yet</h2>
+          <p className="mt-3 text-sm text-slate-600">
+            This test is blocked until a faculty member creates a real question bank entry for {subject} / {topic} and publishes it to the batch.
+          </p>
+          <button
+            onClick={() => onBack()}
+            className="mt-6 inline-flex items-center justify-center rounded-md bg-slate-900 px-4 py-2 text-sm font-semibold text-white"
+          >
+            Back to tests
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const currentQuestion = questions[currentQuestionIndex];
   const currentAnswer = answers[currentQuestionIndex];

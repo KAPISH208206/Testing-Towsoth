@@ -11,7 +11,7 @@ one Express + MongoDB server (port 5000). Faculty has a backend role but no UI y
 towsoth-edu/
 ├── backend/                 ← Express + MongoDB, port 5000
 │   ├── server.js            ← entry point
-│   ├── .env                 ← already configured for local MongoDB
+│   ├── .env.example         ← safe template for local configuration
 │   ├── models/               (Student, Faculty, Admin, SuperAdmin, Institution, Plan, etc.)
 │   ├── controllers/
 │   ├── routes/
@@ -36,7 +36,9 @@ npm install
 ```
 
 Confirm MongoDB is running locally on the default port (`mongodb://localhost:27017`).
-If your MongoDB runs elsewhere, edit `backend/.env` → `MONGO_URI`.
+Copy `backend/.env.example` to `backend/.env` and set `MONGO_URI` to your development
+database. Deployment environments must provide `MONGO_URI` through their environment
+settings. Do not commit `.env` files.
 
 ```bash
 npm run dev
@@ -58,6 +60,13 @@ Seed the 3 default plans (needed for Super Admin → Plans, and for creating ins
 ```bash
 npm run seed
 ```
+
+### Backend E2E tests
+
+Use a separate MongoDB database whose name includes `test`, `testing`, or `e2e`.
+Set `NODE_ENV=test` and `MONGO_TEST_URI` in the backend environment before starting
+the backend, then run `npm run test:e2e` from `backend`. The server refuses to start
+in test mode without that isolated test database configuration.
 
 ### Frontend
 

@@ -20,6 +20,13 @@ const assessmentSchema = new mongoose.Schema(
       default: "Published", // an assessment is live the moment a faculty member creates it — no separate publish step exists in the UI
     },
     createdBy: { type: String, default: null },
+    questionIds: { type: [String], default: [] },
+    generatedMode: {
+      type: String,
+      enum: ["manual", "auto"],
+      default: "manual",
+    },
+    topicIds: { type: [String], default: [] },
   },
   { timestamps: true }
 );

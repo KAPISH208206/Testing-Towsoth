@@ -9,9 +9,6 @@ const checkConfig = () => {
   const isProd = process.env.NODE_ENV === "production";
   const problems = [];
 
-  for (const key of ["MONGO_URI", "JWT_ACCESS_SECRET", "JWT_REFRESH_SECRET"]) {
-    if (!process.env[key]) problems.push(`${key} is not set.`);
-  }
   for (const key of ["JWT_ACCESS_SECRET", "JWT_REFRESH_SECRET"]) {
     const v = process.env[key] || "";
     if (v && (v.length < 32 || PLACEHOLDER.test(v))) problems.push(`${key} is a placeholder or shorter than 32 characters.`);

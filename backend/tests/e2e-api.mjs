@@ -11,6 +11,17 @@ const require = createRequire(import.meta.url);
 
 const BASE = process.env.E2E_BASE || "http://localhost:5000/api";
 const ORIGIN = process.env.E2E_ORIGIN || "http://localhost:3000";
+const testUri = process.env.MONGO_TEST_URI;
+if (!testUri) throw new Error("MONGO_TEST_URI is required; E2E tests must use an isolated test database.");
+let testDatabaseName;
+try { testDatabaseName = new URL(testUri).pathname.replace(/^\//, "").split("/")[0]; }
+catch { throw new Error("MONGO_TEST_URI is invalid; E2E tests were not started."); }
+if (!/(^|[-_])(test|testing|e2e)([-_]|$)/i.test(testDatabaseName)) {
+  throw new Error("MONGO_TEST_URI database name must include test, testing, or e2e; E2E tests were not started.");
+}
+if (process.env.NODE_ENV !== "test") {
+  throw new Error("Set NODE_ENV=test when starting the backend for E2E tests.");
+}
 const SA_EMAIL = process.env.E2E_SA_EMAIL || "superadmin@towsoth.dev";
 const SA_PASSWORD = process.env.E2E_SA_PASSWORD || "SuperAdmin@123";
 const RUN = Date.now().toString(36);
@@ -298,6 +309,8 @@ async function main() {
   await expect("my students (own batches only)", call("GET", "/faculty/me/students", { token: FT }), 200, (r) => r.data.students.some((s) => s.id === S1) && !r.data.students.some((s) => s.id === SB));
   const asm = await expect("create assessment", call("POST", "/faculty/assessments", { token: FT, body: { subjectId: SUB_A, batchId: BATCH_A, name: "Unit Test 1", type: "Quiz", totalMarks: 20, weightage: 10, date: "2026-09-20" } }), 201, (r) => r.data.assessment.totalStudents >= 2);
   const ASM = asm.data.assessment.id;
+  const bankQuestion = await expect("create published question for test submission", call("POST", "/faculty/questions", { token: FT, body: { subjectId: SUB_A, subjectName: "Physics", topicName: "Refraction", questionText: "Which material bends light?", options: ["Glass", "Air"], correctAnswer: "Glass", status: "Published" } }), 201);
+  const BANK_QUESTION_ID = bankQuestion.data.question.id;
   await expect("assessment for unassigned batch → 403", call("POST", "/faculty/assessments", { token: FT, body: { subjectId: SUB_A, batchId: BATCH_B, name: "x", date: "2026-09-20" } }), 403);
   await expect("assessment bad date → 400", call("POST", "/faculty/assessments", { token: FT, body: { subjectId: SUB_A, batchId: BATCH_A, name: "x", date: "20/09/2026" } }), 400);
   await expect("assessment bad type → 400", call("POST", "/faculty/assessments", { token: FT, body: { subjectId: SUB_A, batchId: BATCH_A, name: "x", date: "2026-09-20", type: "Exam" } }), 400);
@@ -423,7 +436,7 @@ async function main() {
   await expect("delete own post", call("DELETE", `/student/strategy-posts/${post.data.post.id}`, { token: ST }), 200);
 
   await expect("PYQ sets", call("GET", "/student/tests/pyq-sets", { token: ST }), 200);
-  const tr = await expect("submit test result", call("POST", "/student/tests/submit", { token: ST, body: { testName: "Optics Mock", subjectName: "Physics", score: 68, topicBreakdown: [{ topic: "Refraction", correct: 6, total: 10, accuracy: 60 }], weakConcepts: ["Refraction"] } }), 201, (r) => !!r.data.fixPlan);
+  const tr = await expect("submit test result", call("POST", "/student/tests/submit", { token: ST, body: { testName: "Optics Mock", subjectName: "Physics", score: 68, questions: [{ id: BANK_QUESTION_ID }], answers: [{ questionId: BANK_QUESTION_ID, selectedAnswer: "Air" }], topicBreakdown: [{ topic: "Refraction", correct: 6, total: 10, accuracy: 60 }], weakConcepts: ["Refraction"] } }), 201, (r) => !!r.data.fixPlan);
   await expect("submit test score > 100 → 400", call("POST", "/student/tests/submit", { token: ST, body: { testName: "x", subjectName: "Physics", score: 150 } }), 400);
   await expect("upcoming tests", call("GET", "/student/tests/upcoming", { token: ST }), 200);
   await expect("completed tests", call("GET", "/student/tests/completed", { token: ST }), 200, (r) => r.data.tests.length >= 1);

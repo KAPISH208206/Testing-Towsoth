@@ -6,6 +6,7 @@ const Assessment = require("../models/Assessment");
 const AssessmentMark = require("../models/AssessmentMark");
 const AttendanceRecord = require("../models/AttendanceRecord");
 const WeakTopic = require("../models/WeakTopic");
+const Question = require("../models/Question");
 const Anthropic = require("@anthropic-ai/sdk");
 const { AI_MODEL } = require("../utils/aiModel");
 const { logAIUsage } = require("../utils/logAIUsage");
@@ -19,6 +20,69 @@ const toId = (doc) => {
   const obj = doc.toObject ? doc.toObject() : doc;
   const { _id, __v, ...rest } = obj;
   return { id: _id.toString(), ...rest };
+};
+
+const getQuestions = async (req, res) => {
+  try {
+    const { subjectId, topicId, subjectName, topicName, status } = req.query;
+    const filter = { institutionId: req.user.institutionId ?? null };
+    if (subjectId) filter.subjectId = subjectId;
+    if (topicId) filter.topicId = topicId;
+    if (subjectName) filter.subjectName = new RegExp(`^${String(subjectName).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i");
+    if (topicName) filter.topicName = new RegExp(`^${String(topicName).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i");
+    if (status) filter.status = status;
+
+    const questions = await Question.find(filter).sort({ createdAt: -1 }).limit(200).lean();
+    return sendSuccess(res, 200, "Questions fetched", { questions: questions.map((q) => ({ ...q, id: String(q._id) })) });
+  } catch (err) {
+    return sendServerError(res, err);
+  }
+};
+
+const getQuestionById = async (req, res) => {
+  try {
+    const q = await Question.findOne({ _id: req.params.id, institutionId: req.user.institutionId ?? null }).lean();
+    if (!q) return sendError(res, 404, "Question not found.");
+    return sendSuccess(res, 200, "Question fetched", { question: { ...q, id: String(q._id) } });
+  } catch (err) {
+    return sendServerError(res, err);
+  }
+};
+
+const createQuestion = async (req, res) => {
+  try {
+    const { subjectId, subjectName, topicId, topicName, questionText, questionType, options, correctAnswer, explanation, difficulty, marks, status } = req.body;
+    if (!subjectId || !subjectName || !questionText || !correctAnswer) {
+      return sendError(res, 400, "subjectId, subjectName, questionText, and correctAnswer are required.");
+    }
+    if (!Array.isArray(options) || options.length < 2) {
+      return sendError(res, 400, "MCQ questions require at least 2 options.");
+    }
+    if (questionType && !["MCQ", "Short Answer", "True/False"].includes(questionType)) {
+      return sendError(res, 400, "questionType must be MCQ, Short Answer, or True/False.");
+    }
+
+    const docs = await Question.create({
+      institutionId: req.user.institutionId ?? null,
+      subjectId,
+      subjectName: subjectName.trim(),
+      topicId: topicId || null,
+      topicName: topicName || "General",
+      questionText: questionText.trim(),
+      questionType: questionType || "MCQ",
+      options: options.map((o) => String(o).trim()).filter(Boolean),
+      correctAnswer: String(correctAnswer).trim(),
+      explanation: explanation ? String(explanation).trim() : "",
+      difficulty: difficulty || "Medium",
+      marks: Number(marks || 1),
+      createdBy: req.user._id.toString(),
+      status: status || "Published",
+    });
+
+    return sendSuccess(res, 201, "Question created", { question: { ...docs.toObject(), id: String(docs._id) } });
+  } catch (err) {
+    return sendServerError(res, err);
+  }
 };
 
 const getMySubjects = async (req, res) => {
@@ -119,7 +183,7 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 // Body: { subjectId, batchId, name, type, totalMarks, weightage, date }
 const createAssessment = async (req, res) => {
   try {
-    const { subjectId, batchId, name, type, totalMarks, weightage, date } = req.body;
+    const { subjectId, batchId, name, type, totalMarks, weightage, date, questionIds, topicIds, generatedMode } = req.body;
     if (!subjectId || !batchId || typeof name !== "string" || !name.trim() || !date) {
       return sendError(res, 400, "subjectId, batchId, name, and date are required.");
     }
@@ -129,9 +193,24 @@ const createAssessment = async (req, res) => {
     if (!Number.isFinite(marks) || marks <= 0 || marks > 1000) return sendError(res, 400, "totalMarks must be a number between 1 and 1000.");
     const weight = weightage === undefined ? 0 : Number(weightage);
     if (!Number.isFinite(weight) || weight < 0 || weight > 100) return sendError(res, 400, "weightage must be between 0 and 100.");
+    if (generatedMode !== undefined && !["manual", "auto"].includes(generatedMode)) return sendError(res, 400, "generatedMode must be 'manual' or 'auto'.");
 
     const assignment = await SubjectAssignment.findOne({ facultyId: req.user._id.toString(), subjectId, batchId });
     if (!assignment) return sendError(res, 403, "You are not assigned to this subject/batch.");
+
+    const selectedQuestionIds = Array.isArray(questionIds) ? questionIds.filter((id) => typeof id === "string" && id.trim()) : [];
+    if (selectedQuestionIds.length > 0) {
+      const validQuestionCount = await Question.countDocuments({
+        _id: { $in: selectedQuestionIds },
+        subjectId,
+        institutionId: assignment.institutionId ?? null,
+        status: "Published",
+        isActive: true,
+      });
+      if (validQuestionCount !== selectedQuestionIds.length) {
+        return sendError(res, 400, "One or more selected questions are invalid for this subject/institution.");
+      }
+    }
 
     const assessment = await Assessment.create({
       subjectId,
@@ -143,6 +222,9 @@ const createAssessment = async (req, res) => {
       weightage: weight,
       date,
       createdBy: req.user._id.toString(),
+      questionIds: selectedQuestionIds,
+      generatedMode: generatedMode || "manual",
+      topicIds: Array.isArray(topicIds) ? topicIds.filter((id) => typeof id === "string" && id.trim()) : [],
     });
 
     const [students, subject] = await Promise.all([
@@ -470,6 +552,9 @@ module.exports = {
   getMySubjects,
   getMyStudents,
   getMyAssessments,
+  getQuestions,
+  getQuestionById,
+  createQuestion,
   createAssessment,
   submitMarks,
   getAttendance,
