@@ -22,7 +22,7 @@ const unesc = (v) => v.replace(/&(amp|lt|gt|quot|#39);/g, (m) => Object.keys(ESC
 // Public URL of the frontend (first CLIENT_ORIGIN entry) for links in emails.
 const appUrl = () => (process.env.APP_URL || (process.env.CLIENT_ORIGIN || "http://localhost:3000").split(",")[0]).trim().replace(/\/$/, "");
 
-const sendEmail = async ({ to, subject, html }) => {
+const sendEmail = async ({ to, subject, html, redactDev = false }) => {
   const transport = getTransporter();
   if (!transport) {
     if (process.env.NODE_ENV === "production") {
@@ -31,11 +31,16 @@ const sendEmail = async ({ to, subject, html }) => {
     }
     // Development only: print the whole message as plain text, so
     // temporary passwords and links are actually usable locally.
-    const text = unesc(html.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
     console.log("\n📧  [EMAIL — DEV MODE, not sent]");
     console.log(`   To     : ${to}`);
     console.log(`   Subject: ${subject}`);
-    console.log(`   Body   : ${text}\n`);
+    if (redactDev) {
+      console.log("   Body   : [redacted — configure SMTP to deliver securely]");
+    } else {
+      const text = unesc(html.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
+      console.log(`   Body   : ${text}`);
+    }
+    console.log();
     return { success: true, dev: true };
   }
   try {
@@ -98,4 +103,39 @@ const sendJoiningLinkEmail = async ({ name, email, joiningUrl, institutionName =
   return sendEmail({ to: email, subject: `${institutionName} — Complete Your Enrollment`, html });
 };
 
-module.exports = { appUrl, sendEmail, sendWelcomeEmail, sendPasswordResetEmail, sendJoiningLinkEmail };
+const sendInstitutionAdminInvitation = async ({ name, email, userId, institutionName, loginUrl, activationUrl, branding }) => {
+  const primaryColor = esc(branding?.primaryColor || "#1d4ed8");
+  const html = `<!DOCTYPE html><html><body style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #f9fafb; padding: 20px;">
+    <div style="background: white; border: 1px solid #e5e7eb; padding: 32px;">
+      <h1 style="color: ${primaryColor}; font-size: 22px; margin-bottom: 4px;">${esc(institutionName)}</h1>
+      <p style="color: #6b7280; font-size: 13px; margin-bottom: 32px;">Institution administrator invitation</p>
+      <p style="color: #374151; font-size: 15px;">Hello <strong>${esc(name)}</strong>,</p>
+      <p style="color: #374151; font-size: 14px; line-height: 1.6;">Your administrator account for <strong>${esc(institutionName)}</strong> is ready. Activate it to create your password.</p>
+      <div style="background: #f3f4f6; border: 1px solid #e5e7eb; padding: 20px; margin: 24px 0;">
+        <p style="margin: 0 0 8px; font-size: 13px; color: #6b7280; text-transform: uppercase;">Account details</p>
+        <p style="margin: 6px 0;">User ID: <strong>${esc(userId)}</strong></p>
+        <p style="margin: 6px 0;">Email: <strong>${esc(email)}</strong></p>
+        <p style="margin: 6px 0;">Login: <a href="${esc(loginUrl)}">${esc(loginUrl)}</a></p>
+      </div>
+      <a href="${esc(activationUrl)}" style="display: inline-block; background: ${primaryColor}; color: white; padding: 12px 24px; text-decoration: none; font-size: 14px; margin-top: 16px;">Activate account</a>
+      <p style="color: #9ca3af; font-size: 12px; margin-top: 24px;">This single-use link expires in 48 hours. Never share it.</p>
+      <p style="color: #9ca3af; font-size: 11px; margin-top: 28px;">Powered by Towsoth</p>
+    </div></body></html>`;
+  return sendEmail({ to: email, subject: `${institutionName} — Activate your administrator account`, html, redactDev: true });
+};
+
+const sendAdminPasswordResetEmail = async ({ name, email, institutionName, resetUrl, branding }) => {
+  const primaryColor = esc(branding?.primaryColor || "#1d4ed8");
+  const html = `<!DOCTYPE html><html><body style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
+    <div style="background: white; border: 1px solid #e5e7eb; padding: 32px;">
+      <h1 style="color: ${primaryColor}; font-size: 22px;">${esc(institutionName)}</h1>
+      <p>Hello <strong>${esc(name)}</strong>,</p>
+      <p>We received a request to reset your administrator password. Use the secure link below to choose a new password.</p>
+      <a href="${esc(resetUrl)}" style="display:inline-block;background:${primaryColor};color:white;padding:12px 24px;text-decoration:none;">Reset password</a>
+      <p style="color:#9ca3af;font-size:12px;margin-top:24px;">This single-use link expires in one hour. If you did not request this, ignore this email.</p>
+      <p style="color:#9ca3af;font-size:11px;">Powered by Towsoth</p>
+    </div></body></html>`;
+  return sendEmail({ to: email, subject: `${institutionName} — Reset administrator password`, html, redactDev: true });
+};
+
+module.exports = { appUrl, sendEmail, sendWelcomeEmail, sendPasswordResetEmail, sendJoiningLinkEmail, sendInstitutionAdminInvitation, sendAdminPasswordResetEmail };

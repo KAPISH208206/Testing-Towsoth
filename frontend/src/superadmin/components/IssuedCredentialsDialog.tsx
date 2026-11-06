@@ -3,9 +3,7 @@ import { KeyRound, Copy, Check } from "lucide-react";
 import { useApp } from "../contexts/AppContext";
 
 /**
- * Shows a temporary password the server just issued (new institution
- * admin, password reset) exactly once. The account must change it at
- * first sign-in, so it is only useful for handing over access.
+ * Shows the generated administrator User ID or a one-time reset password.
  */
 export function IssuedCredentialsDialog() {
   const { issuedCredentials: creds, clearIssuedCredentials } = useApp();
@@ -14,7 +12,10 @@ export function IssuedCredentialsDialog() {
 
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(`Email: ${creds.email}\nTemporary password: ${creds.temporaryPassword}`);
+      await navigator.clipboard.writeText([
+        `Email: ${creds.email}`,
+        creds.userId ? `User ID: ${creds.userId}` : `Temporary password: ${creds.temporaryPassword}`,
+      ].join("\n"));
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -40,14 +41,19 @@ export function IssuedCredentialsDialog() {
               <span className="text-[#6b7280]">Email</span>
               <span className="text-[#1f2937] font-medium break-all text-right">{creds.email}</span>
             </div>
-            <div className="flex justify-between gap-4 text-[12px]">
+            {creds.userId && <div className="flex justify-between gap-4 text-[12px]">
+              <span className="text-[#6b7280]">Institution User ID</span>
+              <span className="text-[#1f2937] font-mono font-semibold select-all">{creds.userId}</span>
+            </div>}
+            {creds.temporaryPassword && <div className="flex justify-between gap-4 text-[12px]">
               <span className="text-[#6b7280]">Temporary password</span>
               <span className="text-[#1f2937] font-mono font-semibold select-all">{creds.temporaryPassword}</span>
-            </div>
+            </div>}
           </div>
           <p className="text-[12px] text-[#6b7280] leading-relaxed">
-            {creds.emailed ? "These details were also emailed to the user. " : "Share these details with the user through a secure channel. "}
-            The user must choose a new password when they first sign in. This password won't be shown again.
+            {creds.userId
+              ? `${creds.emailed ? "The activation invitation was emailed. " : "Email delivery is not configured; share the activation workflow securely. "}The administrator must activate the account before signing in.`
+              : `${creds.emailed ? "These details were also emailed to the user. " : "Share these details with the user through a secure channel. "}The user must choose a new password when they first sign in.`}
           </p>
         </div>
         <div className="p-4 border-t border-[#e8eaed] flex justify-end gap-2">

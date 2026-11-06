@@ -22,6 +22,8 @@ export interface AuthSession {
   subjects?: string[];
   institutionName?: string;
   isMaster?: boolean;
+  institutionUserId?: string;
+  institutionSlug?: string;
 }
 
 /** User payload returned by /auth/login and /auth/me. */
@@ -31,6 +33,7 @@ export interface ApiUser {
   stream?: string; targetRank?: string; focusModeEnabled?: boolean;
   department?: string; designation?: string; subjects?: string[];
   institutionName?: string; isMaster?: boolean;
+  institutionUserId?: string; institutionSlug?: string;
 }
 
 /** Maps backend role string -> base route for this unified app */
@@ -57,6 +60,8 @@ export function buildSession(user: ApiUser, role: AppRole, accessToken: string, 
     subjects: user.subjects,
     institutionName: user.institutionName,
     isMaster: user.isMaster,
+    institutionUserId: user.institutionUserId,
+    institutionSlug: user.institutionSlug,
     accessToken,
     redirectTo: redirectTo || ROLE_BASE_PATH[role],
   };

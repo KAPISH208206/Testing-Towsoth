@@ -8,14 +8,15 @@ const Plan = require("../models/Plan");
 const UnifiedRefreshToken = require("../models/UnifiedRefreshToken");
 const { sendSuccess, sendError, sendServerError } = require("../utils/apiResponse");
 const { recordAudit } = require("../utils/auditLogger");
-const { sendWelcomeEmail, sendPasswordResetEmail } = require("../utils/emailService");
+const { sendWelcomeEmail, sendPasswordResetEmail, sendInstitutionAdminInvitation } = require("../utils/emailService");
 const { findAccountByEmail, isValidEmail, MODEL_BY_ROLE } = require("../utils/accounts");
-const { generateTempPassword } = require("../utils/passwordPolicy");
 const { revokeAllSessions } = require("../utils/session");
 const { pick, KNOWN_FEATURES } = require("../utils/pick");
 const { invalidateInstitutionStatus } = require("../middleware/authMiddleware");
 const { INSTITUTION_TYPES, normalizeInstitutionType } = require("../utils/institutionTypes");
 const { recordSecurityEvent } = require("../utils/securityEvents");
+const { generateTempPassword } = require("../utils/passwordPolicy");
+const { slugify, createActivationToken, hashActivationToken, institutionLoginUrl, createInstitutionAdminUserId } = require("../utils/institutionIdentity");
 
 // institutionId (string) → institution name, for list views.
 const getInstitutionNameMap = async () => {
@@ -100,17 +101,20 @@ const getInstitutions = async (req, res) => {
     // Was doing 2 count queries PER institution (N+1). Two grouped
     // aggregations gets the same counts in 2 queries total, regardless of
     // how many institutions exist.
-    const [studentCounts, facultyCounts] = await Promise.all([
+    const [studentCounts, facultyCounts, admins] = await Promise.all([
       Student.aggregate([{ $group: { _id: "$institutionId", count: { $sum: 1 } } }]),
       Faculty.aggregate([{ $group: { _id: "$institutionId", count: { $sum: 1 } } }]),
+      Admin.find({ isMaster: true }).select("name email institutionId institutionUserId activationStatus isActive").lean(),
     ]);
     const studentCountByInst = new Map(studentCounts.map((c) => [c._id, c.count]));
     const facultyCountByInst = new Map(facultyCounts.map((c) => [c._id, c.count]));
+    const adminByInst = new Map(admins.map((admin) => [admin.institutionId, admin]));
 
     const withCounts = institutions.map((inst) => {
       const obj = inst.toObject();
       const instId = inst._id.toString();
       const activeUsers = (studentCountByInst.get(instId) || 0) + (facultyCountByInst.get(instId) || 0);
+      const primaryAdmin = adminByInst.get(instId);
 
       // Shape to match the Super Admin frontend's Institution contract.
       // storageUsage is genuinely 0 — no file/storage tracking system
@@ -132,6 +136,13 @@ const getInstitutions = async (req, res) => {
         lastModified: obj.updatedAt,
         modifiedBy: obj.modifiedBy,
         adminEmail: obj.adminEmail,
+        primaryAdmin: primaryAdmin ? {
+          name: primaryAdmin.name,
+          email: primaryAdmin.email,
+          userId: primaryAdmin.institutionUserId,
+          activationStatus: primaryAdmin.activationStatus,
+          isActive: primaryAdmin.isActive,
+        } : null,
         autoStructureEnabled: obj.autoStructureEnabled,
       };
     });
@@ -146,7 +157,10 @@ const getInstitutionById = async (req, res) => {
   try {
     const institution = await Institution.findById(req.params.id);
     if (!institution) return sendError(res, 404, "Institution not found.");
-    return sendSuccess(res, 200, "Institution retrieved", { institution });
+    const primaryAdmin = await Admin.findOne({ institutionId: institution._id.toString(), isMaster: true })
+      .select("name email institutionUserId activationStatus isActive")
+      .lean();
+    return sendSuccess(res, 200, "Institution retrieved", { institution, primaryAdmin });
   } catch (err) {
     return sendServerError(res, err);
   }
@@ -186,8 +200,12 @@ const createInstitution = async (req, res) => {
       return sendError(res, 409, `An account with email "${adminEmail}" already exists.`);
     }
 
+    let slug = slugify(name);
+    let slugSuffix = 1;
+    while (await Institution.exists({ slug })) slug = `${slugify(name)}-${slugSuffix++}`;
+
     institution = await Institution.create({
-      name: name.trim(), type: institutionType, country, timezone, academicSession, branding,
+      name: name.trim(), slug, type: institutionType, country, timezone, academicSession, branding,
       plan: planTier,
       featuresEnabled: featuresEnabled || [],
       autoStructureEnabled: !!autoStructureEnabled,
@@ -196,24 +214,39 @@ const createInstitution = async (req, res) => {
       modifiedBy: req.user?.name || "Super Admin",
     });
 
-    const tempPassword = generateTempPassword();
+    const activationToken = createActivationToken();
+    const activationTokenHash = hashActivationToken(activationToken);
+    const institutionUserId = await createInstitutionAdminUserId(Admin, name);
     let admin;
     try {
       admin = await Admin.create({
         name: adminName.trim(),
         email: adminEmail,
-        password: tempPassword,
+        password: generateTempPassword(),
+        institutionUserId,
         institutionName: institution.name,
         institutionId: institution._id.toString(),
         isMaster: true,
-        mustChangePassword: true,
+        mustChangePassword: false,
+        isActive: false,
+        activationStatus: "pending",
+        activationTokenHash,
+        activationTokenExpiresAt: new Date(Date.now() + 48 * 60 * 60 * 1000),
       });
     } catch (adminErr) {
       await Institution.deleteOne({ _id: institution._id });
       throw adminErr;
     }
 
-    await sendWelcomeEmail({ name: admin.name, email: admin.email, password: tempPassword, role: "admin", institutionName: institution.name });
+    const emailResult = await sendInstitutionAdminInvitation({
+      name: admin.name,
+      email: admin.email,
+      userId: admin.institutionUserId,
+      institutionName: institution.name,
+      loginUrl: institutionLoginUrl(institution.slug),
+      activationUrl: `${institutionLoginUrl(institution.slug).replace(/\/login\/[^/]+$/, "")}/activate/${activationToken}`,
+      branding: institution.branding,
+    });
 
     await recordAudit({
       req,
@@ -225,7 +258,15 @@ const createInstitution = async (req, res) => {
 
     return sendSuccess(res, 201, "Institution created", {
       institution,
-      admin: { id: admin._id, email: admin.email, temporaryPassword: tempPassword },
+      admin: {
+        id: admin._id,
+        name: admin.name,
+        email: admin.email,
+        userId: admin.institutionUserId,
+        activationStatus: admin.activationStatus,
+        loginUrl: institutionLoginUrl(institution.slug),
+        emailed: !!emailResult.success && !emailResult.dev,
+      },
     });
   } catch (err) {
     if (err.code === 11000) return sendError(res, 409, "An institution or account with these details already exists.");
@@ -358,6 +399,117 @@ const toggleInstitutionFeature = async (req, res) => {
 
     return sendSuccess(res, 200, "Feature toggled", { institution });
   } catch (err) {
+    return sendServerError(res, err);
+  }
+};
+
+const sendAdminInvitation = async (req, res, reset = false) => {
+  try {
+    const institution = await Institution.findById(req.params.id);
+    if (!institution) return sendError(res, 404, "Institution not found.");
+    const admin = await Admin.findOne({ institutionId: institution._id.toString(), isMaster: true })
+      .select("+activationTokenHash +activationTokenExpiresAt");
+    if (!admin) return sendError(res, 404, "Primary institution administrator not found.");
+    if (admin.activationStatus === "active" && !reset) {
+      return sendError(res, 409, "This administrator has already activated the account.");
+    }
+
+    const activationToken = createActivationToken();
+    admin.activationStatus = "pending";
+    admin.isActive = false;
+    admin.activationTokenHash = hashActivationToken(activationToken);
+    admin.activationTokenExpiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
+    await admin.save({ validateBeforeSave: false });
+
+    const emailResult = await sendInstitutionAdminInvitation({
+      name: admin.name,
+      email: admin.email,
+      userId: admin.institutionUserId,
+      institutionName: institution.name,
+      loginUrl: institutionLoginUrl(institution.slug),
+      activationUrl: `${institutionLoginUrl(institution.slug).replace(/\/login\/[^/]+$/, "")}/activate/${activationToken}`,
+      branding: institution.branding,
+    });
+    await recordAudit({
+      req,
+      action: reset ? "institution.admin_activation_reset" : "institution.admin_invitation_resent",
+      resource: "Admin",
+      resourceId: admin._id,
+      details: `${reset ? "Reset activation for" : "Resent invitation to"} institution administrator ${admin.email}`,
+      status: "warning",
+    });
+    return sendSuccess(res, 200, emailResult.success ? "Invitation sent." : "Invitation prepared, but email delivery is not configured.", {
+      emailed: !!emailResult.success && !emailResult.dev,
+      userId: admin.institutionUserId,
+      email: admin.email,
+    });
+  } catch (err) {
+    return sendServerError(res, err);
+  }
+};
+
+const resendInstitutionAdminInvitation = (req, res) => sendAdminInvitation(req, res, false);
+const resetInstitutionAdminActivation = (req, res) => sendAdminInvitation(req, res, true);
+
+const replacePrimaryInstitutionAdmin = async (req, res) => {
+  let newAdmin = null;
+  try {
+    const { name, email } = req.body;
+    const normalizedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
+    if (!name?.trim() || !isValidEmail(normalizedEmail)) {
+      return sendError(res, 400, "Administrator name and a valid email are required.");
+    }
+    const institution = await Institution.findById(req.params.id);
+    if (!institution) return sendError(res, 404, "Institution not found.");
+    const existingAccount = await findAccountByEmail(normalizedEmail);
+    if (existingAccount) return sendError(res, 409, "An account with this email already exists.");
+    const oldAdmin = await Admin.findOne({ institutionId: institution._id.toString(), isMaster: true });
+    if (!oldAdmin) return sendError(res, 404, "Primary institution administrator not found.");
+
+    const activationToken = createActivationToken();
+    newAdmin = await Admin.create({
+      name: name.trim(),
+      email: normalizedEmail,
+      password: generateTempPassword(),
+      institutionUserId: await createInstitutionAdminUserId(Admin, institution.name),
+      institutionName: institution.name,
+      institutionId: institution._id.toString(),
+      isMaster: true,
+      isActive: false,
+      activationStatus: "pending",
+      activationTokenHash: hashActivationToken(activationToken),
+      activationTokenExpiresAt: new Date(Date.now() + 48 * 60 * 60 * 1000),
+    });
+
+    oldAdmin.isMaster = false;
+    oldAdmin.isActive = false;
+    oldAdmin.platformSuspended = true;
+    oldAdmin.sessionsInvalidatedAt = new Date();
+    await oldAdmin.save({ validateBeforeSave: false });
+    await revokeAllSessions(oldAdmin._id, "admin");
+
+    const emailResult = await sendInstitutionAdminInvitation({
+      name: newAdmin.name,
+      email: newAdmin.email,
+      userId: newAdmin.institutionUserId,
+      institutionName: institution.name,
+      loginUrl: institutionLoginUrl(institution.slug),
+      activationUrl: `${institutionLoginUrl(institution.slug).replace(/\/login\/[^/]+$/, "")}/activate/${activationToken}`,
+      branding: institution.branding,
+    });
+    await recordAudit({
+      req,
+      action: "institution.primary_admin_replaced",
+      resource: "Institution",
+      resourceId: institution._id,
+      details: `Replaced primary administrator ${oldAdmin.email} with ${newAdmin.email}`,
+      status: "warning",
+    });
+    return sendSuccess(res, 201, "Primary administrator replaced. Activation invitation sent.", {
+      admin: { id: newAdmin._id, name: newAdmin.name, email: newAdmin.email, userId: newAdmin.institutionUserId, emailed: !!emailResult.success && !emailResult.dev },
+    });
+  } catch (err) {
+    if (newAdmin?._id) await Admin.deleteOne({ _id: newAdmin._id });
     return sendServerError(res, err);
   }
 };
@@ -693,6 +845,9 @@ module.exports = {
   setInstitutionStatus,
   changeInstitutionPlan,
   toggleInstitutionFeature,
+  resendInstitutionAdminInvitation,
+  resetInstitutionAdminActivation,
+  replacePrimaryInstitutionAdmin,
   getPlatformUsers,
   setUserStatus,
   forceLogoutUser,
@@ -805,4 +960,3 @@ async function updatePlan(req, res) {
     return sendServerError(res, err);
   }
 }
-

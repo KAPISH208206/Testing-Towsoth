@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Search, Filter, CheckCircle2, AlertCircle, Pause, Play, Trash2, Plus } from "lucide-react";
 import { AddInstitutionWizard } from "../../../components/AddInstitutionWizard";
 import { ConfirmModal } from "../../../components/ConfirmModal";
@@ -38,6 +39,9 @@ interface InstitutionsViewProps {
   handleArchive: () => void;
   handlePlanChange: () => void;
   handleFeatureToggle: (feature: string) => void;
+  handleResendInvitation: () => void;
+  handleResetActivation: () => void;
+  handleReplaceAdmin: (name: string, email: string) => void;
 }
 
 export function InstitutionsView({
@@ -70,7 +74,12 @@ export function InstitutionsView({
   handleArchive,
   handlePlanChange,
   handleFeatureToggle,
+  handleResendInvitation,
+  handleResetActivation,
+  handleReplaceAdmin,
 }: InstitutionsViewProps) {
+  const [replacementName, setReplacementName] = useState("");
+  const [replacementEmail, setReplacementEmail] = useState("");
   return (
     <div className="flex-1 overflow-hidden bg-[#f5f6f8] flex">
       <div className="w-80 border-r border-[#d8dce2] flex flex-col bg-white">
@@ -242,6 +251,38 @@ export function InstitutionsView({
                     <div>
                       <div className="text-[12px] text-[#6b7280] mb-1">Institution Type</div>
                       <div className="text-[13px] text-[#1f2937]">{currentInstitution.type}</div>
+                    </div>
+                    <div className="bg-white border border-[#e8eaed] rounded p-5">
+                      <div className="flex items-start justify-between gap-4">
+                        <div>
+                          <h2 className="text-[#1f2937] mb-3">Primary Institution Administrator</h2>
+                          {currentInstitution.primaryAdmin ? (
+                            <div className="grid grid-cols-3 gap-4 text-[13px]">
+                              <div><div className="text-[12px] text-[#6b7280] mb-1">Name</div>{currentInstitution.primaryAdmin.name}</div>
+                              <div><div className="text-[12px] text-[#6b7280] mb-1">Email</div>{currentInstitution.primaryAdmin.email}</div>
+                              <div><div className="text-[12px] text-[#6b7280] mb-1">User ID</div><span className="font-mono">{currentInstitution.primaryAdmin.userId || "—"}</span></div>
+                              <div><div className="text-[12px] text-[#6b7280] mb-1">Activation</div>{currentInstitution.primaryAdmin.activationStatus || "—"}</div>
+                            </div>
+                          ) : <p className="text-[13px] text-[#6b7280]">No primary administrator found.</p>}
+                        </div>
+                        {currentInstitution.primaryAdmin && (
+                          <div className="flex gap-2 shrink-0">
+                            {currentInstitution.primaryAdmin.activationStatus === "pending" && <button onClick={handleResendInvitation} className="px-3 py-2 text-[12px] border border-[#d8dce2] rounded hover:bg-[#f5f6f8]">Resend invitation</button>}
+                            <button onClick={handleResetActivation} className="px-3 py-2 text-[12px] text-amber-700 border border-amber-200 rounded hover:bg-amber-50">Reset activation</button>
+                          </div>
+                        )}
+                      </div>
+                      <form onSubmit={(event) => {
+                        event.preventDefault();
+                        if (!replacementName.trim() || !replacementEmail.trim()) return;
+                        handleReplaceAdmin(replacementName.trim(), replacementEmail.trim());
+                        setReplacementName("");
+                        setReplacementEmail("");
+                      }} className="mt-4 pt-4 border-t border-[#e8eaed] flex gap-2 items-end">
+                        <label className="flex-1 text-[11px] text-[#6b7280]">Replace name<input required value={replacementName} onChange={(e) => setReplacementName(e.target.value)} className="mt-1 w-full px-2 py-1.5 text-[12px] border border-[#d8dce2] rounded" /></label>
+                        <label className="flex-1 text-[11px] text-[#6b7280]">Replace email<input required type="email" value={replacementEmail} onChange={(e) => setReplacementEmail(e.target.value)} className="mt-1 w-full px-2 py-1.5 text-[12px] border border-[#d8dce2] rounded" /></label>
+                        <button className="px-3 py-1.5 text-[12px] text-white bg-[#1e40af] rounded">Replace primary admin</button>
+                      </form>
                     </div>
                     <div>
                       <div className="text-[12px] text-[#6b7280] mb-1">Country</div>

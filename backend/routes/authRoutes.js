@@ -6,6 +6,9 @@ const {
   logout,
   getMe,
   changePassword,
+  activateInstitutionAdmin,
+  requestAdminPasswordReset,
+  resetAdminPassword,
 } = require("../controllers/authController");
 const { validateLogin, validateChangePassword } = require("../validators/authValidator");
 const { protect } = require("../middleware/authMiddleware");
@@ -19,5 +22,8 @@ router.post("/logout", logout);
 // Protected — any authenticated role
 router.get("/me", protect, getMe);
 router.post("/change-password", protect, changePasswordLimiter, validateChangePassword, changePassword);
+router.post("/activate/:token", changePasswordLimiter, activateInstitutionAdmin);
+router.post("/forgot-password", changePasswordLimiter, requestAdminPasswordReset);
+router.post("/reset-password/:token", changePasswordLimiter, resetAdminPassword);
 
 module.exports = router;

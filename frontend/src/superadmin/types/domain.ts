@@ -27,6 +27,13 @@ export interface Institution {
   modifiedBy: string;
   adminEmail?: string;
   autoStructureEnabled?: boolean;
+  primaryAdmin?: {
+    name: string;
+    email: string;
+    userId?: string;
+    activationStatus?: "pending" | "active";
+    isActive?: boolean;
+  } | null;
 }
 
 export interface NewInstitutionData {

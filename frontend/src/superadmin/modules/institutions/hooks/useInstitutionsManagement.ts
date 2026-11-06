@@ -22,6 +22,9 @@ export function useInstitutionsManagement() {
     archiveInstitution,
     changeInstitutionPlan,
     toggleInstitutionFeature,
+    resendInstitutionInvitation,
+    resetInstitutionActivation,
+    replacePrimaryAdmin,
   } = useApp();
 
   const [selectedInstitutionId, setSelectedInstitutionId] = useState<string | null>(institutions[0]?.id ?? null);
@@ -118,5 +121,8 @@ export function useInstitutionsManagement() {
     handleArchive,
     handlePlanChange,
     handleFeatureToggle,
+    handleResendInvitation: () => currentInstitution ? resendInstitutionInvitation(currentInstitution.id) : Promise.resolve(),
+    handleResetActivation: () => currentInstitution ? resetInstitutionActivation(currentInstitution.id) : Promise.resolve(),
+    handleReplaceAdmin: (name: string, email: string) => currentInstitution ? replacePrimaryAdmin(currentInstitution.id, name, email) : Promise.resolve(),
   };
 }

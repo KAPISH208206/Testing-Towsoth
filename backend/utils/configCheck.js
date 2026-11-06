@@ -19,6 +19,14 @@ const checkConfig = () => {
   for (const key of ["SUPER_ADMIN_PASSWORD", "MASTER_ADMIN_PASSWORD"]) {
     if (DOCUMENTED_DEFAULT_PASSWORDS.has(process.env[key])) problems.push(`${key} is the publicly documented default password.`);
   }
+  if (isProd) {
+    for (const key of ["SMTP_HOST", "SMTP_USER", "SMTP_PASS", "APP_URL"]) {
+      if (!process.env[key]) problems.push(`${key} is required in production for institution invitations and password recovery.`);
+    }
+    if (process.env.APP_URL && !/^https:\/\//i.test(process.env.APP_URL)) {
+      problems.push("APP_URL must use HTTPS in production.");
+    }
+  }
 
   if (!problems.length) return;
   const text = problems.map((p) => `   - ${p}`).join("\n");

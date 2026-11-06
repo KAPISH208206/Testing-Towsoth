@@ -49,6 +49,9 @@ interface AppContextType {
   archiveInstitution: (id: string) => Promise<void>;
   changeInstitutionPlan: (id: string, planId: string) => Promise<void>;
   toggleInstitutionFeature: (id: string, feature: string) => Promise<void>;
+  resendInstitutionInvitation: (id: string) => Promise<void>;
+  resetInstitutionActivation: (id: string) => Promise<void>;
+  replacePrimaryAdmin: (id: string, name: string, email: string) => Promise<void>;
 
   // User Actions — all real backend calls now
   suspendUser: (id: string, reason: string) => Promise<void>;
@@ -81,7 +84,8 @@ export interface IssuedCredentials {
   title: string;
   name: string;
   email: string;
-  temporaryPassword: string;
+  temporaryPassword?: string;
+  userId?: string;
   emailed: boolean;
 }
 
@@ -185,7 +189,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const createInstitution = async (data: NewInstitutionData): Promise<string | null> => {
     try {
-      const res = await superAdminApi.post<{ data: { institution: Institution; admin: { email: string; temporaryPassword: string } } }>("/institutions", {
+      const res = await superAdminApi.post<{ data: { institution: Institution; admin: { email: string; userId: string; emailed: boolean } } }>("/institutions", {
         name: data.name,
         type: data.type,
         country: data.country,
@@ -209,8 +213,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         title: "Institution admin account created",
         name: data.adminName,
         email: res.data.admin.email,
-        temporaryPassword: res.data.admin.temporaryPassword,
-        emailed: false,
+        userId: res.data.admin.userId,
+        emailed: res.data.admin.emailed,
       });
 
       addToast({
@@ -285,6 +289,30 @@ export function AppProvider({ children }: { children: ReactNode }) {
       refreshAuditLogs();
     } catch (err) {
       handleActionError(err, "Failed to Toggle Feature");
+    }
+  };
+
+  const sendInstitutionInvitation = async (id: string, reset: boolean): Promise<void> => {
+    try {
+      const path = reset ? "reset-activation" : "resend-invitation";
+      const res = await superAdminApi.post<{ message: string }>(`/institutions/${id}/admin/${path}`, {});
+      addToast({ type: "success", title: reset ? "Activation Reset" : "Invitation Sent", message: res.message });
+      await refetch();
+    } catch (err) {
+      handleActionError(err, reset ? "Failed to Reset Activation" : "Failed to Resend Invitation");
+    }
+  };
+
+  const resendInstitutionInvitation = (id: string) => sendInstitutionInvitation(id, false);
+  const resetInstitutionActivation = (id: string) => sendInstitutionInvitation(id, true);
+
+  const replacePrimaryAdmin = async (id: string, name: string, email: string): Promise<void> => {
+    try {
+      const res = await superAdminApi.post<{ message: string }>(`/institutions/${id}/admin/replace`, { name, email });
+      addToast({ type: "success", title: "Primary Administrator Replaced", message: res.message });
+      await refetch();
+    } catch (err) {
+      handleActionError(err, "Failed to Replace Administrator");
     }
   };
 
@@ -400,6 +428,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     archiveInstitution,
     changeInstitutionPlan,
     toggleInstitutionFeature,
+    resendInstitutionInvitation,
+    resetInstitutionActivation,
+    replacePrimaryAdmin,
     suspendUser,
     activateUser,
     forceLogout,
@@ -425,6 +456,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     archiveInstitution,
     changeInstitutionPlan,
     toggleInstitutionFeature,
+    resendInstitutionInvitation,
+    resetInstitutionActivation,
+    replacePrimaryAdmin,
   };
 
   const usersValue = {

@@ -12,6 +12,7 @@ const { GRADING_SCALE_IDS } = require("../utils/grading");
 const institutionSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, unique: true },
+    slug: { type: String, unique: true, sparse: true, lowercase: true, trim: true },
     tagline: { type: String, default: "" },
     establishedYear: { type: Number, default: null },
     type: {

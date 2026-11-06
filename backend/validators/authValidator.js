@@ -8,8 +8,13 @@ const handleValidation = (req, res, next) => {
 };
 
 const validateLogin = [
-  body("email").isString().trim().isEmail().withMessage("Valid email required."),
+  body("identifier").optional().isString().trim().isLength({ min: 1, max: 254 }).withMessage("Email or User ID required."),
+  body("email").optional().isString().trim().isLength({ min: 1, max: 254 }).withMessage("Email or User ID required."),
   body("password").isString().notEmpty().isLength({ max: 128 }).withMessage("Password required."),
+  body().custom((value) => {
+    if (!value.identifier && !value.email) throw new Error("Email or User ID required.");
+    return true;
+  }),
   handleValidation,
 ];
 

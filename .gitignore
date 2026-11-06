@@ -30,3 +30,12 @@ Thumbs.db
 
 # Vercel
 .vercel/
+
+# Test / coverage
+coverage/
+.cache/
+
+# AI engineering assets — must remain committed
+# (AGENTS.md, docs/AI_CONTEXT.md, .agents/skills/, scripts/ai/,
+#  CLAUDE.md, .cursor/rules/, .github/copilot-instructions.md
+#  are NOT ignored — they are shared engineering infrastructure)

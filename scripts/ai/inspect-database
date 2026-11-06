@@ -1,0 +1,49 @@
+#!/usr/bin/env node
+/**
+ * scripts/ai/inspect-database
+ * Lists Mongoose model names, their fields, indexes, and refs.
+ * Safe: reads source files only — no DB connection, no secrets printed.
+ */
+
+const fs = require("fs");
+const path = require("path");
+
+const MODELS_DIR = path.resolve(__dirname, "../../backend/models");
+
+const files = fs.readdirSync(MODELS_DIR).filter((f) => f.endsWith(".js")).sort();
+
+console.log(`\nTowsoth Edu — Model Inventory (${files.length} models)\n`);
+console.log("=".repeat(60));
+
+for (const file of files) {
+  const src = fs.readFileSync(path.join(MODELS_DIR, file), "utf8");
+
+  // Extract model name from mongoose.model('Name', ...)
+  const modelMatch = src.match(/mongoose\.model\(\s*['"]([^'"]+)['"]/);
+  const modelName = modelMatch ? modelMatch[1] : path.basename(file, ".js");
+
+  // Extract field names (lines with a key: { or key: Schema.Types pattern)
+  const fieldMatches = [...src.matchAll(/^\s{2,4}(\w+)\s*:/gm)]
+    .map((m) => m[1])
+    .filter((f) => !["type", "ref", "default", "required", "unique", "index", "enum", "min", "max", "select", "trim", "lowercase", "sparse", "timestamps"].includes(f));
+  const fields = [...new Set(fieldMatches)].slice(0, 12);
+
+  // Extract refs
+  const refs = [...src.matchAll(/ref:\s*['"]([^'"]+)['"]/g)].map((m) => m[1]);
+  const uniqueRefs = [...new Set(refs)];
+
+  // Detect indexes
+  const hasInstitutionId = src.includes("institutionId");
+  const hasUniqueEmail = src.includes("email") && src.includes("unique");
+  const explicitIndexes = [...src.matchAll(/\.index\(([^)]+)\)/g)].map((m) => m[1].trim().slice(0, 60));
+
+  console.log(`\n📦  ${modelName}  (${file})`);
+  if (fields.length) console.log(`    Fields:  ${fields.join(", ")}${fieldMatches.length > 12 ? " …" : ""}`);
+  if (uniqueRefs.length) console.log(`    Refs:    ${uniqueRefs.join(", ")}`);
+  if (hasInstitutionId) console.log(`    Scoped:  institutionId ✓`);
+  if (hasUniqueEmail) console.log(`    Unique:  email`);
+  if (explicitIndexes.length) console.log(`    Indexes: ${explicitIndexes.join(" | ")}`);
+}
+
+console.log("\n" + "=".repeat(60));
+console.log("Done. No database connection was made.\n");

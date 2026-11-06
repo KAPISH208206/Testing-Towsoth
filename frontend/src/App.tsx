@@ -3,6 +3,8 @@ import { Routes, Route, Navigate } from "react-router-dom";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { queryClient } from "./student/services/queryClient";
 import { LoginScreen, ForcedPasswordChange } from "./auth/LoginScreen";
+import { InstitutionActivationPage } from "./auth/InstitutionActivationPage";
+import { ForgotPasswordPage, ResetPasswordPage } from "./auth/PasswordRecoveryPages";
 import { SessionProvider } from "./auth/SessionContext";
 import { InstitutionProfileProvider } from "./services/institutionProfile";
 import { api, registerSessionHooks, refreshSession, setAccessToken } from "./services/apiClient";
@@ -126,10 +128,22 @@ export default function App() {
     );
   }
 
+  if (window.location.pathname.startsWith("/activate/")) {
+    const token = window.location.pathname.split("/activate/")[1]?.split(/[/?#]/)[0] ?? "";
+    return <InstitutionActivationPage token={token} />;
+  }
+
+  if (window.location.pathname === "/forgot-password") return <ForgotPasswordPage />;
+  if (window.location.pathname.startsWith("/reset-password/")) {
+    const token = window.location.pathname.split("/reset-password/")[1]?.split(/[/?#]/)[0] ?? "";
+    return <ResetPasswordPage token={token} />;
+  }
+
   if (restoring) return <RootSkeleton />;
 
   if (!session) {
-    return <LoginScreen onAuthenticated={handleAuthenticated} notice={notice} />;
+    const loginMatch = window.location.pathname.match(/^\/login\/([^/]+)/);
+    return <LoginScreen onAuthenticated={handleAuthenticated} notice={notice} institutionSlug={loginMatch?.[1]} />;
   }
 
   if (session.mustChangePassword) {

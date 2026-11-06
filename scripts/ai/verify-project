@@ -1,0 +1,76 @@
+#!/usr/bin/env node
+/**
+ * scripts/ai/verify-project
+ * Runs TypeScript check and reports backend/frontend structure health.
+ * Safe: no DB writes, no secrets printed, no deployment.
+ *
+ * Usage:
+ *   node scripts/ai/verify-project           # structure + typecheck
+ *   node scripts/ai/verify-project --build   # also runs frontend production build
+ */
+
+const { execSync } = require("child_process");
+const fs = require("fs");
+const path = require("path");
+
+const ROOT = path.resolve(__dirname, "../..");
+const FRONTEND = path.join(ROOT, "frontend");
+const BACKEND = path.join(ROOT, "backend");
+const doBuild = process.argv.includes("--build");
+
+let ok = true;
+
+function run(label, cmd, cwd) {
+  process.stdout.write(`  ⏳  ${label} … `);
+  try {
+    execSync(cmd, { cwd, stdio: "pipe" });
+    console.log("✅");
+  } catch (e) {
+    console.log("❌");
+    const out = (e.stdout?.toString() || "") + (e.stderr?.toString() || "");
+    // Print first 40 lines of output to keep it readable
+    const lines = out.split("\n").slice(0, 40).join("\n");
+    if (lines.trim()) console.error(lines);
+    ok = false;
+  }
+}
+
+function checkFile(rel) {
+  const exists = fs.existsSync(path.join(ROOT, rel));
+  console.log(`  ${exists ? "✅" : "❌"}  ${rel}`);
+  if (!exists) ok = false;
+}
+
+console.log("\nTowsoth Edu — Project Verification\n");
+
+console.log("AI engineering files:");
+checkFile("AGENTS.md");
+checkFile("docs/AI_CONTEXT.md");
+checkFile(".agents/skills/architecture-planning/SKILL.md");
+checkFile(".agents/skills/software-implementation/SKILL.md");
+checkFile(".agents/skills/code-simplification/SKILL.md");
+checkFile(".agents/skills/solution-arena/SKILL.md");
+checkFile(".agents/skills/database-security/SKILL.md");
+checkFile(".agents/skills/debugging-performance/SKILL.md");
+checkFile(".agents/skills/verification-release/SKILL.md");
+
+console.log("\nNative adapters:");
+checkFile("CLAUDE.md");
+checkFile(".cursor/rules/towsoth.mdc");
+checkFile(".github/copilot-instructions.md");
+
+console.log("\nFrontend:");
+run("TypeScript check", "npm run typecheck", FRONTEND);
+if (doBuild) run("Production build", "npm run build", FRONTEND);
+
+console.log("\nBackend:");
+run("Syntax check (node --check)", "node --check server.js", BACKEND);
+
+console.log("");
+if (ok) {
+  console.log("✅  Project verification passed.\n");
+  process.exit(0);
+} else {
+  console.error("❌  Verification failed — see errors above.\n");
+  process.exit(1);
+}

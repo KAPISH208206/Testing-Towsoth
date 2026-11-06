@@ -1,0 +1,81 @@
+#!/usr/bin/env node
+/**
+ * scripts/ai/check-environment
+ * Verifies the development environment is ready to run Towsoth Edu.
+ * Safe: read-only, no DB writes, no secrets printed.
+ */
+
+const { execSync } = require("child_process");
+const fs = require("fs");
+const path = require("path");
+
+const ROOT = path.resolve(__dirname, "../..");
+const BACKEND = path.join(ROOT, "backend");
+const FRONTEND = path.join(ROOT, "frontend");
+
+let ok = true;
+
+function check(label, fn) {
+  try {
+    fn();
+    console.log(`  ✅  ${label}`);
+  } catch (e) {
+    console.error(`  ❌  ${label}: ${e.message}`);
+    ok = false;
+  }
+}
+
+function nodeVersion() {
+  const v = process.versions.node.split(".").map(Number);
+  if (v[0] < 18) throw new Error(`Node ${process.versions.node} — need ≥18`);
+}
+
+function fileExists(rel) {
+  return () => {
+    const p = path.join(ROOT, rel);
+    if (!fs.existsSync(p)) throw new Error(`missing: ${rel}`);
+  };
+}
+
+function npmInstalled(dir) {
+  return () => {
+    const nm = path.join(dir, "node_modules");
+    if (!fs.existsSync(nm)) throw new Error(`node_modules missing — run npm install in ${path.basename(dir)}/`);
+  };
+}
+
+function envFile(dir) {
+  return () => {
+    const p = path.join(dir, ".env");
+    if (!fs.existsSync(p)) throw new Error(`.env missing in ${path.basename(dir)}/ — copy from .env.example`);
+  };
+}
+
+console.log("\nTowsoth Edu — Environment Check\n");
+
+console.log("Runtime:");
+check("Node.js ≥18", nodeVersion);
+
+console.log("\nRequired files:");
+check("backend/.env.example", fileExists("backend/.env.example"));
+check("frontend/.env.example", fileExists("frontend/.env.example"));
+check("backend/package.json", fileExists("backend/package.json"));
+check("frontend/package.json", fileExists("frontend/package.json"));
+check("AGENTS.md", fileExists("AGENTS.md"));
+check("docs/AI_CONTEXT.md", fileExists("docs/AI_CONTEXT.md"));
+
+console.log("\nDependencies:");
+check("backend/node_modules", npmInstalled(BACKEND));
+check("frontend/node_modules", npmInstalled(FRONTEND));
+
+console.log("\nLocal config:");
+check("backend/.env", envFile(BACKEND));
+
+console.log("");
+if (ok) {
+  console.log("✅  Environment ready.\n");
+  process.exit(0);
+} else {
+  console.error("❌  Fix the issues above before starting the server.\n");
+  process.exit(1);
+}

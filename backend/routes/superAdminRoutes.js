@@ -29,6 +29,9 @@ router.put("/institutions/:id", ctrl.updateInstitution);
 router.patch("/institutions/:id/status", ctrl.setInstitutionStatus);
 router.patch("/institutions/:id/plan", ctrl.changeInstitutionPlan);
 router.patch("/institutions/:id/feature", ctrl.toggleInstitutionFeature);
+router.post("/institutions/:id/admin/resend-invitation", ctrl.resendInstitutionAdminInvitation);
+router.post("/institutions/:id/admin/reset-activation", ctrl.resetInstitutionAdminActivation);
+router.post("/institutions/:id/admin/replace", ctrl.replacePrimaryInstitutionAdmin);
 
 // ── Platform-wide Users ──────────────────────────────────
 router.get("/users", ctrl.getPlatformUsers);

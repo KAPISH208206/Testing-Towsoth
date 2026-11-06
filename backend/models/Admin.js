@@ -6,6 +6,8 @@ const adminSchema = new mongoose.Schema({
   email: { type: String, required: true, unique: true, lowercase: true, trim: true },
   password: { type: String, required: true, minlength: 6, select: false },
   role: { type: String, enum: ["admin"], default: "admin" },
+  adminType: { type: String, enum: ["institution_admin"], default: "institution_admin" },
+  institutionUserId: { type: String, unique: true, sparse: true, immutable: true, trim: true },
   institutionName: { type: String, default: "Towsoth Edu" },
   institutionId: { type: String, default: null },
   avatar: { type: String, default: null },
@@ -17,6 +19,11 @@ const adminSchema = new mongoose.Schema({
   sessionsInvalidatedAt: { type: Date, default: null },
   // Set for admin-issued temporary passwords; cleared on first password change.
   mustChangePassword: { type: Boolean, default: false },
+  activationStatus: { type: String, enum: ["pending", "active"], default: "active" },
+  activationTokenHash: { type: String, select: false, default: null },
+  activationTokenExpiresAt: { type: Date, select: false, default: null },
+  passwordResetTokenHash: { type: String, select: false, default: null },
+  passwordResetTokenExpiresAt: { type: Date, select: false, default: null },
 }, { timestamps: true });
 
 adminSchema.pre("save", async function (next) {
@@ -27,5 +34,7 @@ adminSchema.pre("save", async function (next) {
 adminSchema.methods.matchPassword = async function (plain) {
   return bcrypt.compare(plain, this.password);
 };
+
+adminSchema.index({ institutionId: 1 });
 
 module.exports = mongoose.model("Admin", adminSchema);
