@@ -3,12 +3,12 @@ const Institution = require("../models/Institution");
 const UnifiedRefreshToken = require("../models/UnifiedRefreshToken");
 const { generateAccessToken, verifyRefreshToken } = require("../utils/jwtHelper");
 const { sendSuccess, sendError, sendServerError } = require("../utils/apiResponse");
-const { MODEL_BY_ROLE, isAccountBlocked } = require("../utils/accounts");
+const { MODEL_BY_ROLE, findAccountByEmail, isAccountBlocked } = require("../utils/accounts");
 const { hashToken, issueSession, revokeAllSessions, clearRefreshCookie } = require("../utils/session");
 const { validatePassword } = require("../utils/passwordPolicy");
 const { recordSecurityEvent } = require("../utils/securityEvents");
-const { createActivationToken, hashActivationToken } = require("../utils/institutionIdentity");
-const { sendAdminPasswordResetEmail } = require("../utils/emailService");
+const { createActivationToken, hashActivationToken, institutionActionUrl } = require("../utils/institutionIdentity");
+const { sendPasswordResetLinkEmail } = require("../utils/emailService");
 
 // Fixed lookup order for the shared login form.
 const ROLE_ORDER = ["super_admin", "admin", "faculty", "student"];
@@ -52,11 +52,20 @@ const buildUserPayload = (user, role) => {
   return base;
 };
 
-// Students and faculty see their own institution's name in the app header.
-const withInstitutionName = async (payload, user, role) => {
-  if ((role === "student" || role === "faculty") && user.institutionId) {
-    const institution = await Institution.findById(user.institutionId).select("name type").lean();
-    if (institution) return { ...payload, institutionName: institution.name, institutionType: institution.type };
+// Every institution-bound role gets its institution's current identity (not
+// the name copied onto the account at creation time), including the slug of
+// its branded sign-in route.
+const withInstitutionIdentity = async (payload, user, role) => {
+  if (role !== "super_admin" && user.institutionId) {
+    const institution = await Institution.findById(user.institutionId).select("name type slug").lean();
+    if (institution) {
+      return {
+        ...payload,
+        institutionName: institution.name,
+        institutionType: institution.type,
+        institutionSlug: institution.slug || null,
+      };
+    }
   }
   return payload;
 };
@@ -84,7 +93,9 @@ const login = async (req, res) => {
     if (!user || !passwordOk) {
       recordSecurityEvent(req, user
         ? { type: "login_failure", severity: "medium", outcome: "failed", email: user.email, role, userId: user._id, institutionId: user.institutionId, detail: "Wrong password" }
-        : { type: "login_failure", severity: "low", detail: "No account with this identifier" });
+        // The attempted address is kept for security monitoring even though
+        // the response deliberately says nothing about whether it exists.
+        : { type: "login_failure", severity: "low", outcome: "failed", email: isEmail ? identifier : null, detail: "No account with this identifier" });
       return sendError(res, 401, "Invalid email or User ID or password.");
     }
     if (role === "admin" && user.activationStatus === "pending") {
@@ -106,7 +117,7 @@ const login = async (req, res) => {
     await user.save({ validateBeforeSave: false });
 
     return sendSuccess(res, 200, "Login successful", {
-      accessToken, role, redirectTo: REDIRECT_MAP[role], user: await withInstitutionName(buildUserPayload(user, role), user, role),
+      accessToken, role, redirectTo: REDIRECT_MAP[role], user: await withInstitutionIdentity(buildUserPayload(user, role), user, role),
     });
   } catch (err) { return sendServerError(res, err); }
 };
@@ -177,7 +188,7 @@ const logout = async (req, res) => {
 const getMe = async (req, res) => {
   try {
     return sendSuccess(res, 200, "User profile", {
-      user: await withInstitutionName(buildUserPayload(req.user, req.userRole), req.user, req.userRole),
+      user: await withInstitutionIdentity(buildUserPayload(req.user, req.userRole), req.user, req.userRole),
       role: req.userRole,
       redirectTo: REDIRECT_MAP[req.userRole],
     });
@@ -211,26 +222,44 @@ const changePassword = async (req, res) => {
   } catch (err) { return sendServerError(res, err); }
 };
 
+// Tokens are 32 random bytes encoded as hex by utils/institutionIdentity.
+// Reject anything else before it reaches the hashing lookup.
+const TOKEN_FORMAT = /^[a-f0-9]{64}$/i;
+
 const activateInstitutionAdmin = async (req, res) => {
   try {
     const { token } = req.params;
     const { password } = req.body;
     const policyError = validatePassword(password);
     if (policyError) return sendError(res, 400, policyError);
-    const admin = await MODEL_BY_ROLE.admin.findOne({
-      activationTokenHash: hashActivationToken(token),
-      activationTokenExpiresAt: { $gt: new Date() },
-      activationStatus: "pending",
-    }).select("+password +activationTokenHash +activationTokenExpiresAt");
+    if (!TOKEN_FORMAT.test(String(token))) {
+      return sendError(res, 400, "This activation link is invalid, expired, or already used.");
+    }
+
+    // Claim the single-use token and set the password in one atomic update:
+    // a token can activate exactly one account even if two requests race, and
+    // the link stops working the moment it succeeds.
+    const passwordHash = await bcrypt.hash(password, 10);
+    const admin = await MODEL_BY_ROLE.admin.findOneAndUpdate(
+      {
+        activationTokenHash: hashActivationToken(token),
+        activationTokenExpiresAt: { $gt: new Date() },
+        activationStatus: "pending",
+      },
+      {
+        $set: {
+          password: passwordHash,
+          mustChangePassword: false,
+          activationStatus: "active",
+          activationTokenHash: null,
+          activationTokenExpiresAt: null,
+          isActive: true,
+        },
+      },
+      { new: true }
+    ).select("email institutionId institutionUserId");
     if (!admin) return sendError(res, 400, "This activation link is invalid, expired, or already used.");
 
-    admin.password = password;
-    admin.mustChangePassword = false;
-    admin.activationStatus = "active";
-    admin.activationTokenHash = null;
-    admin.activationTokenExpiresAt = null;
-    admin.isActive = true;
-    await admin.save();
     recordSecurityEvent(req, { type: "account_activated", severity: "low", outcome: "completed", email: admin.email, role: "admin", userId: admin._id, institutionId: admin.institutionId, detail: "Institution administrator activated account" });
     return sendSuccess(res, 200, "Account activated. You can now sign in.", {
       email: admin.email,
@@ -242,60 +271,139 @@ const activateInstitutionAdmin = async (req, res) => {
   }
 };
 
-const requestAdminPasswordReset = async (req, res) => {
+// Self-service recovery covers institution administrators, faculty and
+// students. Super Admin accounts are deliberately excluded: they are reset by
+// another super admin through the platform console (`resetUserPassword`).
+const RESETTABLE_ROLES = ["admin", "faculty", "student"];
+const RESET_TOKEN_TTL_MS = 60 * 60 * 1000;
+const GENERIC_RESET_RESPONSE = "If the account exists, a reset link has been sent.";
+
+// Only a usable account may receive a reset link. In particular this keeps a
+// pending invitation or a deactivated/suspended account from being revived by
+// a reset request.
+const canRecover = (user, role) =>
+  !!user &&
+  user.isActive === true &&
+  !user.platformSuspended &&
+  (role !== "admin" || (user.isMaster === true && user.activationStatus === "active"));
+
+const requestPasswordReset = async (req, res) => {
   try {
     const rawIdentifier = String(req.body.identifier || "").trim();
-    const normalized = rawIdentifier.includes("@") ? rawIdentifier.toLowerCase() : rawIdentifier.toUpperCase();
-    const admin = await MODEL_BY_ROLE.admin.findOne(
-      rawIdentifier.includes("@") ? { email: normalized, isMaster: true } : { institutionUserId: normalized }
-    ).select("+passwordResetTokenHash +passwordResetTokenExpiresAt");
+    // Always the same status, message and body whether or not the account
+    // exists — a caller cannot tell the two cases apart.
+    if (!rawIdentifier || rawIdentifier.length > 254) return sendSuccess(res, 200, GENERIC_RESET_RESPONSE, {});
 
-    // Always return the same response to prevent account enumeration.
-    if (!admin) return sendSuccess(res, 200, "If the account exists, a reset link has been sent.", {});
+    let role = null;
+    let user = null;
+    if (rawIdentifier.includes("@")) {
+      // Emails are unique per collection, so resolve with the same fixed
+      // order sign-in uses rather than guessing a role.
+      const account = await findAccountByEmail(rawIdentifier);
+      if (account && RESETTABLE_ROLES.includes(account.role)) {
+        role = account.role;
+        user = await MODEL_BY_ROLE[role].findById(account.id)
+          .select("+passwordResetTokenHash +passwordResetTokenExpiresAt");
+      }
+    } else {
+      // A TOW-… user ID identifies an institution administrator.
+      role = "admin";
+      user = await MODEL_BY_ROLE.admin.findOne({ institutionUserId: rawIdentifier.toUpperCase() })
+        .select("+passwordResetTokenHash +passwordResetTokenExpiresAt");
+    }
+
+    if (!canRecover(user, role)) {
+      // Spend the same bcrypt time as a real account lookup so response
+      // timing does not reveal whether the address exists.
+      await bcrypt.compare("timing-equaliser", DUMMY_HASH);
+      return sendSuccess(res, 200, GENERIC_RESET_RESPONSE, {});
+    }
+
     const token = createActivationToken();
-    admin.passwordResetTokenHash = hashActivationToken(token);
-    admin.passwordResetTokenExpiresAt = new Date(Date.now() + 60 * 60 * 1000);
-    await admin.save({ validateBeforeSave: false });
-    const institution = await Institution.findById(admin.institutionId).select("name branding slug").lean();
-    const base = (process.env.APP_URL || (process.env.CLIENT_ORIGIN || "http://localhost:3000").split(",")[0]).replace(/\/$/, "");
-    const emailResult = await sendAdminPasswordResetEmail({
-      name: admin.name,
-      email: admin.email,
-      institutionName: institution?.name || admin.institutionName,
-      resetUrl: `${base}/reset-password/${token}`,
+    user.passwordResetTokenHash = hashActivationToken(token);
+    user.passwordResetTokenExpiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MS);
+    await user.save({ validateBeforeSave: false });
+
+    const institution = user.institutionId
+      ? await Institution.findById(user.institutionId).select("name branding slug").lean()
+      : null;
+    await sendPasswordResetLinkEmail({
+      name: user.name,
+      email: user.email,
+      institutionName: institution?.name || user.institutionName,
+      resetUrl: institutionActionUrl("/reset-password", token, institution?.slug),
       branding: institution?.branding,
+      audience: role === "admin" ? "administrator" : role,
     });
-    recordSecurityEvent(req, { type: "password_reset_requested", severity: "low", outcome: "completed", email: admin.email, role: "admin", userId: admin._id, institutionId: admin.institutionId, detail: "Administrator password reset requested" });
-    return sendSuccess(res, 200, "If the account exists, a reset link has been sent.", { delivered: !!emailResult.success && !emailResult.dev });
+    recordSecurityEvent(req, {
+      type: "password_reset_requested",
+      severity: "low",
+      outcome: "completed",
+      email: user.email,
+      role,
+      userId: user._id,
+      institutionId: user.institutionId,
+      detail: `${role} password reset requested`,
+    });
+    return sendSuccess(res, 200, GENERIC_RESET_RESPONSE, {});
   } catch (err) {
     return sendServerError(res, err);
   }
 };
 
-const resetAdminPassword = async (req, res) => {
+const resetPassword = async (req, res) => {
   try {
     const { password } = req.body;
     const policyError = validatePassword(password);
     if (policyError) return sendError(res, 400, policyError);
-    const admin = await MODEL_BY_ROLE.admin.findOne({
-      passwordResetTokenHash: hashActivationToken(req.params.token),
-      passwordResetTokenExpiresAt: { $gt: new Date() },
-    }).select("+password +passwordResetTokenHash +passwordResetTokenExpiresAt");
-    if (!admin) return sendError(res, 400, "This password reset link is invalid, expired, or already used.");
-    admin.password = password;
-    admin.mustChangePassword = false;
-    admin.isActive = true;
-    admin.activationStatus = "active";
-    admin.passwordResetTokenHash = null;
-    admin.passwordResetTokenExpiresAt = null;
-    admin.sessionsInvalidatedAt = new Date();
-    await admin.save();
-    await revokeAllSessions(admin._id, "admin");
-    recordSecurityEvent(req, { type: "password_reset_completed", severity: "medium", outcome: "completed", email: admin.email, role: "admin", userId: admin._id, institutionId: admin.institutionId, detail: "Administrator password reset completed" });
-    return sendSuccess(res, 200, "Password reset successfully. You can now sign in.", {});
+    if (!TOKEN_FORMAT.test(String(req.params.token))) {
+      return sendError(res, 400, "This password reset link is invalid, expired, or already used.");
+    }
+
+    // Atomic claim: the token is consumed by the same update that sets the
+    // new password, so it can never be replayed. Only the password changes —
+    // a reset never reactivates a deactivated account and never skips a
+    // pending activation.
+    const passwordHash = await bcrypt.hash(password, 10);
+    const tokenHash = hashActivationToken(req.params.token);
+    const now = new Date();
+    for (const role of RESETTABLE_ROLES) {
+      const filter = {
+        passwordResetTokenHash: tokenHash,
+        passwordResetTokenExpiresAt: { $gt: now },
+        isActive: true,
+        platformSuspended: { $ne: true },
+        ...(role === "admin" ? { isMaster: true, activationStatus: "active" } : {}),
+      };
+      const user = await MODEL_BY_ROLE[role].findOneAndUpdate(filter, {
+        $set: {
+          password: passwordHash,
+          mustChangePassword: false,
+          passwordResetTokenHash: null,
+          passwordResetTokenExpiresAt: null,
+          sessionsInvalidatedAt: now,
+        },
+      }, { new: true }).select("email institutionId");
+
+      if (!user) continue;
+      await revokeAllSessions(user._id, role);
+      recordSecurityEvent(req, {
+        type: "password_reset_completed",
+        severity: "medium",
+        outcome: "completed",
+        email: user.email,
+        role,
+        userId: user._id,
+        institutionId: user.institutionId,
+        detail: `${role} password reset completed; all sessions ended`,
+      });
+      return sendSuccess(res, 200, "Password reset successfully. You can now sign in.", {});
+    }
+
+    return sendError(res, 400, "This password reset link is invalid, expired, or already used.");
   } catch (err) {
     return sendServerError(res, err);
   }
 };
 
-module.exports = { login, refreshAccessToken, logout, getMe, changePassword, activateInstitutionAdmin, requestAdminPasswordReset, resetAdminPassword, ROTATION_GRACE_MS };
+module.exports = { login, refreshAccessToken, logout, getMe, changePassword, activateInstitutionAdmin, requestPasswordReset, resetPassword, ROTATION_GRACE_MS };

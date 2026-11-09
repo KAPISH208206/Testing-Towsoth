@@ -1,6 +1,7 @@
 require("dotenv").config();
 
 const express = require("express");
+const mongoose = require("mongoose");
 const helmet = require("helmet");
 const cors = require("cors");
 const morgan = require("morgan");
@@ -50,7 +51,18 @@ app.set("query parser", "simple");
 
 // ── Security & parsing middleware ───────────────────────────
 app.use(helmet());
-app.use(morgan(process.env.NODE_ENV === "production" ? "combined" : "dev"));
+// Activation and password-reset tokens travel in the URL path. Request logs
+// must never contain them, so every logged URL is redacted first.
+const redactUrl = (url) => String(url || "").replace(
+  /\/(activate|reset-password)\/[a-f0-9]{64}/gi,
+  "/$1/[redacted]"
+);
+morgan.token("safe-url", (req) => redactUrl(req.originalUrl));
+app.use(morgan(
+  process.env.NODE_ENV === "production"
+    ? ':remote-addr - :remote-user [:date[clf]] ":method :safe-url HTTP/:http-version" :status :res[content-length] ":referrer" ":user-agent"'
+    : ":method :safe-url :status :response-time ms - :res[content-length]"
+));
 
 // Only exact, explicitly configured origins may make credentialed
 // requests. (A previous wildcard for "testing-towsoth-*.vercel.app"
@@ -92,7 +104,12 @@ app.use(
 
 // ── Health check ─────────────────────────────────────────────
 app.get("/api/health", (req, res) => {
-  res.json({ success: true, message: "Towsoth Edu backend is running.", timestamp: new Date() });
+  res.json({
+    success: true,
+    message: "Towsoth Edu backend is running.",
+    database: mongoose.connection.readyState === 1 ? "up" : "down",
+    timestamp: new Date(),
+  });
 });
 
 // ── Routes ───────────────────────────────────────────────────
@@ -146,11 +163,29 @@ const start = async () => {
   await connectDB();
   await bootstrapAccounts();
   await loadSystemState();
-  app.listen(PORT, () => {
+  const server = app.listen(PORT, () => {
     console.log(`🚀  Towsoth Edu backend running on http://localhost:${PORT}`);
     console.log(`🌐  NODE_ENV: ${process.env.NODE_ENV}`);
     console.log(`✅  CORS allowed origins: ${allowedOrigins.join(", ")}`);
   });
+
+  // Render/Vercel send SIGTERM before replacing an instance. Stop accepting
+  // connections, finish in-flight requests, then close the database cleanly.
+  const shutdown = (signal) => {
+    console.log(`⏹️  ${signal} received — shutting down gracefully.`);
+    const force = setTimeout(() => {
+      console.error("❌  Shutdown timed out; exiting.");
+      process.exit(1);
+    }, 15000);
+    force.unref();
+    server.close(async () => {
+      await mongoose.connection.close().catch(() => {});
+      console.log("✅  Shutdown complete.");
+      process.exit(0);
+    });
+  };
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+  process.on("SIGINT", () => shutdown("SIGINT"));
 };
 
 // Only boot when run directly (node server.js), so tests can import the app.

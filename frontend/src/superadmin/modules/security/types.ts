@@ -6,6 +6,9 @@ export type SecurityEventType =
   | "token_replay"
   | "password_changed"
   | "password_reset"
+  | "password_reset_requested"
+  | "password_reset_completed"
+  | "account_activated"
   | "sessions_revoked";
 export type SecuritySeverity = "low" | "medium" | "high" | "critical";
 export type SecurityEventOutcome = "failed" | "blocked" | "completed";

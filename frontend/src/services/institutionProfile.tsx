@@ -60,6 +60,8 @@ export interface InstitutionProfile {
   institutionType: string;
   template: InstitutionTemplate;
   academicPolicy: AcademicPolicy;
+  /** Every grading scale the institution may switch to (server-provided). */
+  gradingScales?: GradingScale[];
 }
 
 // Neutral wording shown only until the real profile arrives (or if it

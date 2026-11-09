@@ -28,6 +28,7 @@ repository. Update only when a change is confirmed by evidence (see AGENTS.md §
 /
 ├── AGENTS.md                  ← engineering constitution (read first)
 ├── docs/AI_CONTEXT.md         ← this file
+├── docs/PRODUCTION_DEPLOYMENT.md ← deploy, migration, smoke tests, rollback
 ├── .agents/skills/            ← shared skill library (7 skills)
 ├── scripts/ai/                ← deterministic dev scripts
 ├── CLAUDE.md                  ← Claude Code adapter → AGENTS.md
@@ -124,11 +125,13 @@ repository. Update only when a change is confirmed by evidence (see AGENTS.md §
 cd backend && npm run dev          # nodemon, port 5000
 cd backend && npm run seed         # seed 3 default plans
 cd backend && npm run test:e2e     # requires NODE_ENV=test + MONGO_TEST_URI
+cd backend && npm run test:e2e:local  # self-contained: in-memory MongoDB + test mail sink
 
 # Frontend
 cd frontend && npm run dev         # Vite, port 3000
 cd frontend && npm run build       # production build → frontend/build/
 cd frontend && npm run typecheck   # tsc --noEmit
+cd frontend && npm run audit:browser  # Playwright crawl of all four panels (needs ports 3000/5000 free)
 
 # AI engineering scripts (Node.js, no extra deps)
 node scripts/ai/check-environment  # verify dev environment
@@ -141,13 +144,15 @@ node scripts/ai/verify-project --build  # also runs production build
 
 ## Known Limitations & Gaps
 
-- Faculty panel: backend role works, frontend is a placeholder — no UI built yet.
+- Faculty panel frontend exists and is crawled end to end (dashboard, subjects, assessments, attendance, reports, communication, AI assistant); it is no longer a placeholder.
 - No "Add Stream" / "Add Batch" / "Add Subject" buttons in Admin UI — endpoints exist,
   no UI wired yet (`POST /api/admin/streams`, `/api/admin/batches`).
 - Super Admin sections with mock-only data (no backend): Billing, Security Center,
   Governance, Compliance, System Logs (infra), AI Control Center, Roles & Permissions.
 - Student joining-link self-enrollment: UI exists, not backed by a real API yet.
-- No automated frontend tests (Vitest/Jest not configured for frontend).
+- No frontend unit-test runner is configured; `npm run audit:browser` is a Playwright smoke crawl, not a unit suite.
+- Rate limiting uses an in-memory store (per process), and institution status is cached in memory per process: a single backend instance is the supported topology.
+- Two moderate `react-router` advisories remain; the fix requires a breaking v7 upgrade.
 - GitHub Copilot does not natively discover `.agents/skills/` — skills must be
   referenced explicitly by path in prompts.
 
@@ -161,6 +166,9 @@ node scripts/ai/verify-project --build  # also runs production build
   activation fields are additive schema changes; existing accounts remain
   active and email login remains backward compatible.
 - Single login screen routes all roles — no separate login pages per role.
+- Self-service password recovery is available to institution admins, faculty and students; `super_admin` is deliberately excluded and resets others through the super-admin users endpoint.
+- Activation/reset tokens travel in the URL path; Morgan logs them redacted as `/activate/[redacted]` and `/reset-password/[redacted]`.
+- Production startup refuses to boot without `MONGO_URI`, `APP_URL`, `CLIENT_ORIGIN`, SMTP credentials, strong distinct JWT secrets, and HTTPS origins (`utils/configCheck.js`).
 - Access token in memory only (never localStorage) to mitigate XSS token theft.
 - CORS: explicit origin allowlist only — no wildcard for credentialed requests.
 - Institution status cached 30 s in middleware to avoid per-request DB lookups.

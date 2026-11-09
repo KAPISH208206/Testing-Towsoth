@@ -16,7 +16,23 @@ const { invalidateInstitutionStatus } = require("../middleware/authMiddleware");
 const { INSTITUTION_TYPES, normalizeInstitutionType } = require("../utils/institutionTypes");
 const { recordSecurityEvent } = require("../utils/securityEvents");
 const { generateTempPassword } = require("../utils/passwordPolicy");
-const { slugify, createActivationToken, hashActivationToken, institutionLoginUrl, createInstitutionAdminUserId } = require("../utils/institutionIdentity");
+const { slugify, createActivationToken, hashActivationToken, institutionLoginUrl, institutionActionUrl, createInstitutionAdminUserId } = require("../utils/institutionIdentity");
+
+// Creates the primary institution administrator with a generated TOW-… user
+// ID. Two super admins creating institutions with the same abbreviation can
+// pick the same next sequence number; the unique index rejects the loser, and
+// it retries with the next free ID instead of failing the whole request.
+const createInstitutionAdmin = async (fields) => {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const institutionUserId = await createInstitutionAdminUserId(Admin, fields.institutionName);
+    try {
+      return await Admin.create({ ...fields, institutionUserId });
+    } catch (err) {
+      const duplicateId = err?.code === 11000 && (err.keyPattern?.institutionUserId || /institutionUserId/.test(err.message || ""));
+      if (!duplicateId || attempt === 4) throw err;
+    }
+  }
+};
 
 // institutionId (string) → institution name, for list views.
 const getInstitutionNameMap = async () => {
@@ -216,14 +232,12 @@ const createInstitution = async (req, res) => {
 
     const activationToken = createActivationToken();
     const activationTokenHash = hashActivationToken(activationToken);
-    const institutionUserId = await createInstitutionAdminUserId(Admin, name);
     let admin;
     try {
-      admin = await Admin.create({
+      admin = await createInstitutionAdmin({
         name: adminName.trim(),
         email: adminEmail,
         password: generateTempPassword(),
-        institutionUserId,
         institutionName: institution.name,
         institutionId: institution._id.toString(),
         isMaster: true,
@@ -244,7 +258,7 @@ const createInstitution = async (req, res) => {
       userId: admin.institutionUserId,
       institutionName: institution.name,
       loginUrl: institutionLoginUrl(institution.slug),
-      activationUrl: `${institutionLoginUrl(institution.slug).replace(/\/login\/[^/]+$/, "")}/activate/${activationToken}`,
+      activationUrl: institutionActionUrl("/activate", activationToken, institution.slug),
       branding: institution.branding,
     });
 
@@ -419,7 +433,10 @@ const sendAdminInvitation = async (req, res, reset = false) => {
     admin.isActive = false;
     admin.activationTokenHash = hashActivationToken(activationToken);
     admin.activationTokenExpiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
+    // Re-activation means the current credentials stop working immediately.
+    admin.sessionsInvalidatedAt = new Date();
     await admin.save({ validateBeforeSave: false });
+    await revokeAllSessions(admin._id, "admin");
 
     const emailResult = await sendInstitutionAdminInvitation({
       name: admin.name,
@@ -427,7 +444,7 @@ const sendAdminInvitation = async (req, res, reset = false) => {
       userId: admin.institutionUserId,
       institutionName: institution.name,
       loginUrl: institutionLoginUrl(institution.slug),
-      activationUrl: `${institutionLoginUrl(institution.slug).replace(/\/login\/[^/]+$/, "")}/activate/${activationToken}`,
+      activationUrl: institutionActionUrl("/activate", activationToken, institution.slug),
       branding: institution.branding,
     });
     await recordAudit({
@@ -453,6 +470,8 @@ const resetInstitutionAdminActivation = (req, res) => sendAdminInvitation(req, r
 
 const replacePrimaryInstitutionAdmin = async (req, res) => {
   let newAdmin = null;
+  let oldAdmin = null;
+  let oldDeactivated = false;
   try {
     const { name, email } = req.body;
     const normalizedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
@@ -463,15 +482,14 @@ const replacePrimaryInstitutionAdmin = async (req, res) => {
     if (!institution) return sendError(res, 404, "Institution not found.");
     const existingAccount = await findAccountByEmail(normalizedEmail);
     if (existingAccount) return sendError(res, 409, "An account with this email already exists.");
-    const oldAdmin = await Admin.findOne({ institutionId: institution._id.toString(), isMaster: true });
+    oldAdmin = await Admin.findOne({ institutionId: institution._id.toString(), isMaster: true });
     if (!oldAdmin) return sendError(res, 404, "Primary institution administrator not found.");
 
     const activationToken = createActivationToken();
-    newAdmin = await Admin.create({
+    newAdmin = await createInstitutionAdmin({
       name: name.trim(),
       email: normalizedEmail,
       password: generateTempPassword(),
-      institutionUserId: await createInstitutionAdminUserId(Admin, institution.name),
       institutionName: institution.name,
       institutionId: institution._id.toString(),
       isMaster: true,
@@ -486,7 +504,11 @@ const replacePrimaryInstitutionAdmin = async (req, res) => {
     oldAdmin.platformSuspended = true;
     oldAdmin.sessionsInvalidatedAt = new Date();
     await oldAdmin.save({ validateBeforeSave: false });
+    oldDeactivated = true;
     await revokeAllSessions(oldAdmin._id, "admin");
+
+    // The institution's contact address follows the primary administrator.
+    await Institution.updateOne({ _id: institution._id }, { $set: { adminEmail: newAdmin.email } });
 
     const emailResult = await sendInstitutionAdminInvitation({
       name: newAdmin.name,
@@ -494,7 +516,7 @@ const replacePrimaryInstitutionAdmin = async (req, res) => {
       userId: newAdmin.institutionUserId,
       institutionName: institution.name,
       loginUrl: institutionLoginUrl(institution.slug),
-      activationUrl: `${institutionLoginUrl(institution.slug).replace(/\/login\/[^/]+$/, "")}/activate/${activationToken}`,
+      activationUrl: institutionActionUrl("/activate", activationToken, institution.slug),
       branding: institution.branding,
     });
     await recordAudit({
@@ -509,7 +531,16 @@ const replacePrimaryInstitutionAdmin = async (req, res) => {
       admin: { id: newAdmin._id, name: newAdmin.name, email: newAdmin.email, userId: newAdmin.institutionUserId, emailed: !!emailResult.success && !emailResult.dev },
     });
   } catch (err) {
-    if (newAdmin?._id) await Admin.deleteOne({ _id: newAdmin._id });
+    // Never leave an institution without a usable primary administrator:
+    // if the old one was already switched off, put it back before removing
+    // the half-created replacement.
+    if (oldDeactivated && oldAdmin?._id) {
+      await Admin.updateOne(
+        { _id: oldAdmin._id },
+        { $set: { isMaster: true, isActive: true, platformSuspended: false } }
+      ).catch(() => {});
+    }
+    if (newAdmin?._id) await Admin.deleteOne({ _id: newAdmin._id }).catch(() => {});
     return sendServerError(res, err);
   }
 };

@@ -22,7 +22,24 @@ const unesc = (v) => v.replace(/&(amp|lt|gt|quot|#39);/g, (m) => Object.keys(ESC
 // Public URL of the frontend (first CLIENT_ORIGIN entry) for links in emails.
 const appUrl = () => (process.env.APP_URL || (process.env.CLIENT_ORIGIN || "http://localhost:3000").split(",")[0]).trim().replace(/\/$/, "");
 
+// Test-only mail sink. When the e2e suite runs the backend with NODE_ENV=test
+// and TEST_MAIL_LOG=<file>, messages are appended to that file instead of
+// being sent, so the suite can follow real activation and reset links without
+// printing tokens into application logs. Inert in every other environment.
+const fs = require("fs");
+const recordTestMail = ({ to, subject, html }) => {
+  if (process.env.NODE_ENV !== "test" || !process.env.TEST_MAIL_LOG) return false;
+  try {
+    fs.appendFileSync(process.env.TEST_MAIL_LOG, `${JSON.stringify({ to, subject, html, at: Date.now() })}\n`);
+    return true;
+  } catch (err) {
+    console.error(`📧  Test mailbox write failed: ${err.message}`);
+    return false;
+  }
+};
+
 const sendEmail = async ({ to, subject, html, redactDev = false }) => {
+  if (recordTestMail({ to, subject, html })) return { success: true, test: true };
   const transport = getTransporter();
   if (!transport) {
     if (process.env.NODE_ENV === "production") {
@@ -124,18 +141,22 @@ const sendInstitutionAdminInvitation = async ({ name, email, userId, institution
   return sendEmail({ to: email, subject: `${institutionName} — Activate your administrator account`, html, redactDev: true });
 };
 
-const sendAdminPasswordResetEmail = async ({ name, email, institutionName, resetUrl, branding }) => {
+// Self-service recovery for institution administrators, faculty and students.
+// The link carries a single-use token; the email service never logs it in a
+// deployed environment (redactDev).
+const sendPasswordResetLinkEmail = async ({ name, email, institutionName, resetUrl, branding, audience = "account" }) => {
   const primaryColor = esc(branding?.primaryColor || "#1d4ed8");
+  const audienceLabel = audience === "administrator" ? "administrator" : audience;
   const html = `<!DOCTYPE html><html><body style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
     <div style="background: white; border: 1px solid #e5e7eb; padding: 32px;">
       <h1 style="color: ${primaryColor}; font-size: 22px;">${esc(institutionName)}</h1>
       <p>Hello <strong>${esc(name)}</strong>,</p>
-      <p>We received a request to reset your administrator password. Use the secure link below to choose a new password.</p>
+      <p>We received a request to reset the password for your ${esc(audienceLabel)} account. Use the secure link below to choose a new password.</p>
       <a href="${esc(resetUrl)}" style="display:inline-block;background:${primaryColor};color:white;padding:12px 24px;text-decoration:none;">Reset password</a>
-      <p style="color:#9ca3af;font-size:12px;margin-top:24px;">This single-use link expires in one hour. If you did not request this, ignore this email.</p>
+      <p style="color:#9ca3af;font-size:12px;margin-top:24px;">This single-use link expires in one hour. If you did not request this, ignore this email — your password has not changed.</p>
       <p style="color:#9ca3af;font-size:11px;">Powered by Towsoth</p>
     </div></body></html>`;
-  return sendEmail({ to: email, subject: `${institutionName} — Reset administrator password`, html, redactDev: true });
+  return sendEmail({ to: email, subject: `${institutionName} — Reset your ${audienceLabel} password`, html, redactDev: true });
 };
 
-module.exports = { appUrl, sendEmail, sendWelcomeEmail, sendPasswordResetEmail, sendJoiningLinkEmail, sendInstitutionAdminInvitation, sendAdminPasswordResetEmail };
+module.exports = { appUrl, sendEmail, sendWelcomeEmail, sendPasswordResetEmail, sendJoiningLinkEmail, sendInstitutionAdminInvitation, sendPasswordResetLinkEmail };

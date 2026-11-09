@@ -42,7 +42,9 @@ const loginPerAccount = rateLimit({
   windowMs: WINDOW,
   max: LIMITS.loginFailuresPerAccount,
   skipSuccessfulRequests: true,
-  keyGenerator: (req) => `${req.ip}|${String(req.body?.email || "").trim().toLowerCase()}`,
+  // Sign-in accepts an email OR an institution user ID, so both must key
+  // the same per-account bucket.
+  keyGenerator: (req) => `${req.ip}|${String(req.body?.identifier || req.body?.email || "").trim().toLowerCase()}`,
   standardHeaders: true,
   legacyHeaders: false,
   message: tooMany("Too many failed sign-in attempts for this account. Please wait 15 minutes and try again."),
@@ -82,6 +84,21 @@ const changePasswordLimiter = rateLimit({
   handler: blockedHandler({ type: "rate_limited", severity: "high", detail: `${LIMITS.changePasswordFailures} failed change-password attempts (current password guessed wrong)` }),
 });
 
+// Public token endpoints (activate / forgot / reset). They carry no session,
+// so the change-password limiter (keyed by signed-in user) cannot protect
+// them — a per-IP bucket does. Tokens are 256 random bits: this limits abuse,
+// not guessing.
+const tokenActionLimiter = rateLimit({
+  windowMs: WINDOW,
+  max: n("TOKEN_ACTION_FAILURES", 20),
+  skipSuccessfulRequests: true,
+  keyGenerator: (req) => req.ip,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: tooMany("Too many attempts. Please wait 15 minutes and try again."),
+  handler: blockedHandler({ type: "rate_limited", severity: "medium", detail: `${n("TOKEN_ACTION_FAILURES", 20)} failed activation/reset attempts from one address` }),
+});
+
 // Public joining-link endpoints: the token is 256 random bits, so this is
 // about abuse, not guessing — only failures count.
 const joinLimiter = rateLimit({
@@ -106,4 +123,4 @@ const aiLimiter = rateLimit({
   handler: blockedHandler({ type: "rate_limited", severity: "medium", detail: `${LIMITS.aiRequestsPerUserPerHour} AI requests in an hour` }),
 });
 
-module.exports = { loginPerAccount, loginPerIp, refreshLimiter, changePasswordLimiter, joinLimiter, aiLimiter, LIMITS };
+module.exports = { loginPerAccount, loginPerIp, refreshLimiter, changePasswordLimiter, tokenActionLimiter, joinLimiter, aiLimiter, LIMITS };

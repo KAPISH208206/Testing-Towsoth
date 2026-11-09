@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { useAdminModeEngine } from '../../contexts/AdminModeEngine';
 import { getVisibleSidebarSections } from '../../services/navigation/sidebarSections';
 import { PAGE_KEYS, type PageKey } from '../../types/navigation';
+import { useTerms } from '../../../services/institutionProfile';
 import { NavItem } from './NavItem';
 
 interface SidebarProps {
@@ -17,7 +18,8 @@ interface SidebarProps {
 export function Sidebar({ activePage, onNavigate, collapsed, onToggleCollapsed, mobileOpen, onCloseMobile }: SidebarProps) {
   const [expandedSections, setExpandedSections] = useState<string[]>(['dashboard']);
   const { isModuleVisible } = useAdminModeEngine();
-  const sections = useMemo(() => getVisibleSidebarSections(isModuleVisible), [isModuleVisible]);
+  const terms = useTerms();
+  const sections = useMemo(() => getVisibleSidebarSections(isModuleVisible, terms), [isModuleVisible, terms]);
   const isPageKey = (value: string): value is PageKey => PAGE_KEYS.includes(value as PageKey);
   const toggleSection = (id: string) => {
     setExpandedSections(prev => prev.includes(id) ? prev.filter(s => s !== id) : [...prev, id]);

@@ -7,9 +7,11 @@
     "dev": "vite",
     "build": "node ./node_modules/vite/bin/vite.js build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "audit:browser": "node tests/browser-audit.mjs"
   },
   "dependencies": {
+    "@lottiefiles/lottie-player": "^2.0.12",
     "@radix-ui/react-accordion": "^1.2.3",
     "@radix-ui/react-alert-dialog": "^1.1.6",
     "@radix-ui/react-aspect-ratio": "^1.1.2",
@@ -36,8 +38,8 @@
     "@radix-ui/react-toggle": "^1.1.2",
     "@radix-ui/react-toggle-group": "^1.1.2",
     "@radix-ui/react-tooltip": "^1.1.8",
+    "@tailwindcss/vite": "^4.0.0",
     "@tanstack/react-query": "^5.90.21",
-    "@lottiefiles/lottie-player": "^2.0.12",
     "class-variance-authority": "^0.7.1",
     "clsx": "*",
     "cmdk": "^1.1.1",
@@ -50,12 +52,11 @@
     "react-dom": "^18.3.1",
     "react-hook-form": "^7.55.0",
     "react-resizable-panels": "^2.1.7",
-    "react-router-dom": "^6.30.1",
+    "react-router-dom": "^6.30.6",
     "recharts": "^2.15.2",
     "sonner": "^2.0.3",
     "tailwind-merge": "*",
     "tailwindcss": "^4.0.0",
-    "@tailwindcss/vite": "^4.0.0",
     "tw-animate-css": "*",
     "vaul": "^1.1.2"
   },
@@ -64,7 +65,8 @@
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react-swc": "^3.10.2",
+    "playwright": "^1.65.0",
     "typescript": "^5.9.3",
-    "vite": "6.3.5"
+    "vite": "^6.4.5"
   }
 }

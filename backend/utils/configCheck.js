@@ -20,11 +20,14 @@ const checkConfig = () => {
     if (DOCUMENTED_DEFAULT_PASSWORDS.has(process.env[key])) problems.push(`${key} is the publicly documented default password.`);
   }
   if (isProd) {
-    for (const key of ["SMTP_HOST", "SMTP_USER", "SMTP_PASS", "APP_URL"]) {
-      if (!process.env[key]) problems.push(`${key} is required in production for institution invitations and password recovery.`);
+    for (const key of ["SMTP_HOST", "SMTP_USER", "SMTP_PASS", "APP_URL", "CLIENT_ORIGIN", "MONGO_URI"]) {
+      if (!process.env[key]) problems.push(`${key} is required in production for institution invitations, password recovery, CORS and the database.`);
     }
     if (process.env.APP_URL && !/^https:\/\//i.test(process.env.APP_URL)) {
       problems.push("APP_URL must use HTTPS in production.");
+    }
+    if (process.env.CLIENT_ORIGIN && /^http:\/\//i.test(process.env.CLIENT_ORIGIN)) {
+      problems.push("CLIENT_ORIGIN must use HTTPS in production.");
     }
   }
 

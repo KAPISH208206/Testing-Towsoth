@@ -16,6 +16,9 @@ export const EVENT_TYPE_LABELS: Record<SecurityEventType, string> = {
   token_replay: "Token replay",
   password_changed: "Password changed",
   password_reset: "Password reset",
+  password_reset_requested: "Password reset requested",
+  password_reset_completed: "Password reset completed",
+  account_activated: "Account activated",
   sessions_revoked: "Forced logout",
 };
 

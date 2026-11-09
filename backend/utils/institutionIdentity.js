@@ -20,11 +20,17 @@ const hashActivationToken = (token) => crypto
   .update(String(token))
   .digest("hex");
 
-const institutionLoginUrl = (slug) => {
-  const base = (process.env.APP_URL || (process.env.CLIENT_ORIGIN || "http://localhost:3000").split(",")[0])
-    .trim()
-    .replace(/\/$/, "");
-  return `${base}/login/${slug}`;
+const appBaseUrl = () => (process.env.APP_URL || (process.env.CLIENT_ORIGIN || "http://localhost:3000").split(",")[0])
+  .trim()
+  .replace(/\/$/, "");
+
+const institutionLoginUrl = (slug) => `${appBaseUrl()}/login/${slug}`;
+
+// Public activation/reset links carry the institution slug so the page can
+// show the institution's own name and colours before the user signs in.
+const institutionActionUrl = (path, token, slug) => {
+  const base = `${appBaseUrl()}${path}/${token}`;
+  return slug ? `${base}?institution=${encodeURIComponent(slug)}` : base;
 };
 
 const createInstitutionAdminUserId = async (Admin, institutionName) => {
@@ -42,6 +48,8 @@ module.exports = {
   abbreviation,
   createActivationToken,
   hashActivationToken,
+  appBaseUrl,
   institutionLoginUrl,
+  institutionActionUrl,
   createInstitutionAdminUserId,
 };

@@ -555,10 +555,10 @@ export function AddInstitutionWizard({ isOpen, onClose }: AddInstitutionWizardPr
               <div className="p-4 bg-[#fafbfc] border border-[#e8eaed] rounded">
                 <div className="text-[12px] text-[#6b7280] mb-2">Post-creation actions:</div>
                 <ul className="text-[12px] text-[#6b7280] space-y-1 list-disc list-inside">
-                  <li>Admin account will be created with "Institution Admin" role</li>
-                  <li>Temporary password will be generated</li>
-                  <li>Invitation email sent with login link</li>
-                  <li>Admin forced to reset password on first login</li>
+                  <li>Admin account created with the "Institution Admin" role</li>
+                  <li>A unique user ID is generated (e.g. TOW-ABC-ADM-001)</li>
+                  <li>Activation email sent to the admin with the login link</li>
+                  <li>Admin sets their own password through a single-use link valid for 48 hours</li>
                 </ul>
               </div>
             </div>

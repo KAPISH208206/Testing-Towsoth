@@ -5,10 +5,12 @@ import { useState } from 'react';
 import { useAdminModeEngine } from '../contexts/AdminModeEngine';
 import { getVisibleSidebarSections } from '../services/navigation/sidebarSections';
 import { PAGE_KEYS, type PageKey, type SidebarProps } from '../types/navigation';
+import { useTerms } from '../../services/institutionProfile';
 
 export function PrimarySidebar({ activePage, onNavigate }: SidebarProps) {
   const [expandedSections, setExpandedSections] = useState<string[]>(['dashboard']);
   const { isModuleVisible } = useAdminModeEngine();
+  const terms = useTerms();
 
   const isPageKey = (value: string): value is PageKey => {
     return PAGE_KEYS.includes(value as PageKey);
@@ -20,7 +22,7 @@ export function PrimarySidebar({ activePage, onNavigate }: SidebarProps) {
     );
   };
 
-  const filteredSections = getVisibleSidebarSections(isModuleVisible);
+  const filteredSections = getVisibleSidebarSections(isModuleVisible, terms);
 
   return (
     <aside className="w-[260px] bg-white border-r border-[#d1d5db] overflow-auto shrink-0 sidebar-scroll">

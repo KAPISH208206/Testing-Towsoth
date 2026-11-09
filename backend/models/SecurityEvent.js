@@ -17,6 +17,9 @@ const EVENT_TYPES = [
   "token_replay",       // a rotated refresh token was presented again → all sessions revoked
   "password_changed",   // user changed their own password
   "password_reset",     // super admin reset a user's password
+  "password_reset_requested", // someone asked for a self-service reset link
+  "password_reset_completed", // self-service reset link was used
+  "account_activated",  // institution admin activated their account
   "sessions_revoked",   // super admin forced a user out of every session
 ];
 

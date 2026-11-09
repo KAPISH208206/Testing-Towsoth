@@ -1,5 +1,6 @@
 import {
   BarChart3,
+  BookOpenCheck,
   Building2,
   ClipboardCheck,
   Clock,
@@ -12,8 +13,11 @@ import {
   Users,
 } from 'lucide-react';
 import type { NavSection } from '../../types/navigation';
+import type { TemplateTerms } from '../../../services/institutionProfile';
 
-export const sidebarSections: NavSection[] = [
+// Labels follow the institution's template (Programme/Batch/Subject,
+// Teacher, Learner, …) while the page keys stay stable.
+export const sidebarSections = (terms?: TemplateTerms): NavSection[] => [
   {
     title: 'Overview',
     items: [{ id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard className="w-4 h-4" /> }],
@@ -27,9 +31,9 @@ export const sidebarSections: NavSection[] = [
         icon: <Building2 className="w-4 h-4" />,
         children: [
           { id: 'academic-overview', label: 'Overview' },
-          { id: 'streams', label: 'Streams' },
-          { id: 'batches', label: 'Batches' },
-          { id: 'subjects', label: 'Subjects' },
+          { id: 'streams', label: terms?.programs ?? 'Programmes' },
+          { id: 'batches', label: terms?.batches ?? 'Batches' },
+          { id: 'subjects', label: terms?.subjects ?? 'Subjects' },
         ],
       },
     ],
@@ -39,21 +43,21 @@ export const sidebarSections: NavSection[] = [
     items: [
       {
         id: 'students',
-        label: 'Students',
+        label: terms?.students ?? 'Students',
         icon: <GraduationCap className="w-4 h-4" />,
         children: [
-          { id: 'student-dashboard', label: 'Student Dashboard' },
-          { id: 'student-management', label: 'Student Management' },
-          { id: 'student-performance', label: 'Student Performance & Risk' },
+          { id: 'student-dashboard', label: `${terms?.student ?? 'Student'} Dashboard` },
+          { id: 'student-management', label: `${terms?.student ?? 'Student'} Management` },
+          { id: 'student-performance', label: `${terms?.student ?? 'Student'} Performance & Risk` },
         ],
       },
       {
         id: 'faculty',
-        label: 'Faculty',
+        label: terms?.facultyPlural ?? 'Faculty',
         icon: <Users className="w-4 h-4" />,
         children: [
-          { id: 'faculty', label: 'Faculty Management' },
-          { id: 'faculty-rating', label: 'Faculty Rating & Evaluation' },
+          { id: 'faculty', label: `${terms?.facultyPlural ?? 'Faculty'} Management` },
+          { id: 'faculty-rating', label: `${terms?.facultyPlural ?? 'Faculty'} Rating & Evaluation` },
         ],
       },
       {
@@ -90,6 +94,7 @@ export const sidebarSections: NavSection[] = [
     title: 'System Control',
     items: [
       { id: 'system', label: 'System Settings', icon: <Settings className="w-4 h-4" /> },
+      { id: 'academic-policy', label: 'Academic Policy', icon: <BookOpenCheck className="w-4 h-4" /> },
       { id: 'branding', label: 'Institution Branding', icon: <Building2 className="w-4 h-4" /> },
       { id: 'import-data', label: 'Import Data', icon: <Database className="w-4 h-4" /> },
     ],
@@ -102,8 +107,9 @@ export const sidebarSections: NavSection[] = [
 
 export const getVisibleSidebarSections = (
   isModuleVisible: (moduleId: string) => boolean,
+  terms?: TemplateTerms,
 ): NavSection[] => {
-  return sidebarSections
+  return sidebarSections(terms)
     .map((section) => ({
       ...section,
       items: section.items

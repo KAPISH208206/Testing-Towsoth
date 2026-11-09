@@ -265,6 +265,9 @@ const institutionProfile = (institution) => {
       careerCatalog: template.careerCatalog,
     },
     academicPolicy: { ...policy, scale: describeScale(policy.gradingScale) },
+    // The scales this institution may switch to (used by its Academic Policy
+    // settings page). Bands are included so the UI never invents them.
+    gradingScales: GRADING_SCALE_IDS.map(describeScale),
   };
 };
 

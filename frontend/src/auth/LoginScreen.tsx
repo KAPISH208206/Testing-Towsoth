@@ -2,17 +2,12 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api } from "../services/apiClient";
 import { buildSession, type ApiUser, type AuthSession, type AppRole } from "./auth";
 import { ChangePasswordForm } from "./ChangePasswordForm";
+import { fetchInstitutionBranding, type InstitutionBranding } from "./institutionBranding";
 
 interface LoginApiResponse {
   success: boolean;
   message: string;
   data: { accessToken: string; role: AppRole; redirectTo: string; user: ApiUser };
-}
-
-interface InstitutionBranding {
-  name: string;
-  tagline: string;
-  branding: { primaryColor?: string; secondaryColor?: string; logoUrl?: string };
 }
 
 function AuthCard({ title, subtitle, children, branding }: { title: string; subtitle: string; children: ReactNode; branding?: InstitutionBranding | null }) {
@@ -39,10 +34,9 @@ export function LoginScreen({ onAuthenticated, notice, institutionSlug }: { onAu
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    if (!institutionSlug) return;
-    api.get<{ data: { institution: InstitutionBranding } }>(`/public/institutions/${encodeURIComponent(institutionSlug)}`)
-      .then((res) => setBranding(res.data.institution))
-      .catch(() => setBranding(null));
+    let active = true;
+    fetchInstitutionBranding(institutionSlug).then((result) => { if (active) setBranding(result); });
+    return () => { active = false; };
   }, [institutionSlug]);
 
   const handleSubmit = async (e: FormEvent) => {
@@ -95,7 +89,12 @@ export function LoginScreen({ onAuthenticated, notice, institutionSlug }: { onAu
           {loading ? "Signing in…" : "Sign in"}
         </button>
       </form>
-      <a href="/forgot-password" className="block text-center text-xs text-[#1d4ed8] hover:underline">Forgot password?</a>
+      <a
+        href={institutionSlug ? `/forgot-password?institution=${encodeURIComponent(institutionSlug)}` : "/forgot-password"}
+        className="block text-center text-xs text-[#1d4ed8] hover:underline"
+      >
+        Forgot password?
+      </a>
       {branding && <p className="text-center text-[10px] text-[#9ca3af]">Powered by Towsoth</p>}
     </AuthCard>
   );

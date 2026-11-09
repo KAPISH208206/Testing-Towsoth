@@ -66,7 +66,42 @@ const expect = async (name, promise, status, check) => {
   return r;
 };
 const login = (email, password) => call("POST", "/auth/login", { body: { email, password } });
+const loginWithId = (identifier, password) => call("POST", "/auth/login", { body: { identifier, password } });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ── test mailbox + direct database access ─────────────────
+// When NODE_ENV=test and TEST_MAIL_LOG is set, the backend appends every
+// outgoing email to that file instead of sending it (utils/emailService).
+// The suite follows the real invitation/reset links from those messages, the
+// same way the recipient would, without any test-only API surface.
+const fs = require("fs");
+const path = require("path");
+const { execFileSync } = require("child_process");
+const bcrypt = require("bcryptjs");
+const mongoose = require("mongoose");
+const Admin = require("../models/Admin");
+const Institution = require("../models/Institution");
+const Student = require("../models/Student");
+
+const MAIL_LOG = process.env.TEST_MAIL_LOG;
+if (!MAIL_LOG) throw new Error("TEST_MAIL_LOG is required; set it to a writable file outside version control.");
+const BACKEND_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Z]:)/, "$1")), "..");
+const mailTo = (to) => fs.readFileSync(MAIL_LOG, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((m) => m.to === to);
+const linkTokenFrom = (to, kind) => {
+  const messages = mailTo(to);
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const match = messages[i].html.match(new RegExp(`\\/${kind}\\/([a-f0-9]{64})`, "i"));
+    if (match) return match[1];
+  }
+  return null;
+};
+const activateAdmin = async (email, password = NEW_PW) => {
+  const token = linkTokenFrom(email, "activate");
+  if (!token) throw new Error(`no activation email for ${email}`);
+  const r = await call("POST", `/auth/activate/${token}`, { body: { password } });
+  if (r.status !== 200) throw new Error(`activate ${email} -> ${r.status} ${r.msg}`);
+  return token;
+};
 
 // Logs in with a temporary password and completes the forced change.
 async function activate(email, tempPassword) {
@@ -78,16 +113,24 @@ async function activate(email, tempPassword) {
 }
 
 async function main() {
+  // Fresh mailbox and a direct connection for manipulating expiry times.
+  fs.writeFileSync(MAIL_LOG, "");
+  await mongoose.connect(testUri);
+
   // ══ AUTH ═════════════════════════════════════════════════
   group("Auth");
-  await expect("health", call("GET", "/health"), 200);
+  await expect("health", call("GET", "/health"), 200, (r) => r.json.database === "up");
   await expect("unknown route → 404", call("GET", "/nope"), 404);
   const sa = await expect("super admin login", login(SA_EMAIL, SA_PASSWORD), 200, (r) => r.data.role === "super_admin" && !!r.cookie);
   const SA = sa.data.accessToken;
   await expect("login email is case-insensitive", login(SA_EMAIL.toUpperCase(), SA_PASSWORD), 200);
-  await expect("wrong password → 401 generic", login(SA_EMAIL, "wrong-password-1"), 401, (r) => r.msg === "Invalid email or password.");
-  await expect("unknown email → 401 same message", login(`nobody.${RUN}@x.dev`, "whatever1"), 401, (r) => r.msg === "Invalid email or password.");
-  await expect("invalid email format → 400", login("not-an-email", "x"), 400);
+  const GENERIC_LOGIN = "Invalid email or User ID or password.";
+  await expect("wrong password → 401 generic", login(SA_EMAIL, "wrong-password-1"), 401, (r) => r.msg === GENERIC_LOGIN);
+  await expect("unknown email → 401 same message", login(`nobody.${RUN}@x.dev`, "whatever1"), 401, (r) => r.msg === GENERIC_LOGIN);
+  // The same field accepts an institution user ID, so a non-email string is a
+  // lookup that simply matches nothing — not a format error.
+  await expect("unknown user ID → 401 same message", loginWithId("TOW-ZZZ-ADM-999", "whatever1"), 401, (r) => r.msg === GENERIC_LOGIN);
+  await expect("oversized identifier → 400", loginWithId("x".repeat(255), "whatever1"), 400);
   await expect("NoSQL operator in login body rejected", call("POST", "/auth/login", { body: { email: { $ne: null }, password: { $ne: null } } }), 400);
   const conc = await Promise.all([login(SA_EMAIL, SA_PASSWORD), login(SA_EMAIL, SA_PASSWORD), login(SA_EMAIL, SA_PASSWORD)]);
   ok("3 concurrent logins all succeed (no duplicate-token 500)", conc.every((r) => r.status === 200), conc.map((r) => r.status).join(","));
@@ -109,12 +152,20 @@ async function main() {
 
   // ══ SUPER ADMIN — institutions ═══════════════════════════
   group("Super Admin: institutions & plans");
-  const plans = (await expect("GET plans", call("GET", "/super-admin/plans", { token: SA }), 200)).data.plans;
+  let plans = (await expect("GET plans", call("GET", "/super-admin/plans", { token: SA }), 200)).data.plans;
+  if (!plans.length) {
+    // The suite must work on a fresh, empty test database — create the tiers
+    // it relies on instead of assuming a seeded environment.
+    await call("POST", "/super-admin/plans", { token: SA, body: { name: "Starter", tier: "starter", price: 0, userLimit: 100, storageLimit: 5, features: [] } });
+    await call("POST", "/super-admin/plans", { token: SA, body: { name: "Pro", tier: "pro", price: 49, userLimit: 1000, storageLimit: 50, features: ["attendance"] } });
+    plans = (await call("GET", "/super-admin/plans", { token: SA })).data.plans;
+    ok("plans bootstrapped on an empty database", plans.length >= 2, plans.map((p) => p.tier).join(","));
+  }
   const pro = plans.find((p) => p.tier === "pro") || plans[0];
   const mkInst = (tag, extra = {}) => call("POST", "/super-admin/institutions", { token: SA, body: {
     name: `E2E ${tag} ${RUN}`, type: "College", country: "India", planId: pro._id, adminName: `Admin ${tag}`,
-    adminEmail: `admin.${tag.toLowerCase()}.${RUN}@e2e.dev`, featuresEnabled: ["attendance", "timetable"], ...extra } });
-  const iA = await expect("create institution A with a plan", mkInst("A"), 201, (r) => r.data.institution.plan === pro.tier && r.data.admin.temporaryPassword);
+    adminEmail: `admin.${tag.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.${RUN}@e2e.dev`, featuresEnabled: ["attendance", "timetable"], ...extra } });
+  const iA = await expect("create institution A with a plan", mkInst("A"), 201, (r) => r.data.institution.plan === pro.tier && /^TOW-[A-Z0-9]{2,6}-ADM-\d{3}$/.test(r.data.admin.userId) && r.data.admin.activationStatus === "pending");
   const iB = await expect("create institution B", mkInst("B"), 201);
   await expect("duplicate institution name → 409", mkInst("A"), 409);
   const dupEmail = await call("POST", "/super-admin/institutions", { token: SA, body: { name: `E2E Orphan ${RUN}`, adminName: "x", adminEmail: iA.data.admin.email } });
@@ -151,22 +202,168 @@ async function main() {
   await expect("plan feature must be text → 400", call("PUT", `/super-admin/plans/${newPlan.data.plan.id}`, { token: SA, body: { features: [{ $gt: "" }] } }), 400);
   await expect("plan name must be text → 400", call("POST", "/super-admin/plans", { token: SA, body: { name: 123, tier: "pro", price: 1 } }), 400);
 
-  // ══ ADMIN ACTIVATION ═════════════════════════════════════
-  group("Admin: activation & forced password change");
-  const tmpA = await login(iA.data.admin.email, iA.data.admin.temporaryPassword);
-  ok("admin login with temp password flags mustChangePassword", tmpA.status === 200 && tmpA.data.user.mustChangePassword === true);
-  await expect("temp-password session blocked from data routes", call("GET", "/admin/data/students", { token: tmpA.data.accessToken }), 403, (r) => r.json.code === "PASSWORD_CHANGE_REQUIRED");
-  await expect("temp-password session may call /auth/me", call("GET", "/auth/me", { token: tmpA.data.accessToken }), 200);
-  await expect("weak new password rejected", call("POST", "/auth/change-password", { token: tmpA.data.accessToken, body: { currentPassword: iA.data.admin.temporaryPassword, newPassword: "short" } }), 400);
-  await expect("letters-only new password rejected", call("POST", "/auth/change-password", { token: tmpA.data.accessToken, body: { currentPassword: iA.data.admin.temporaryPassword, newPassword: "onlyletterspassword" } }), 400);
-  await expect("wrong current password rejected", call("POST", "/auth/change-password", { token: tmpA.data.accessToken, body: { currentPassword: "wrong-one-1", newPassword: NEW_PW } }), 400);
-  const adminA = await activate(iA.data.admin.email, iA.data.admin.temporaryPassword);
-  const adminB = await activate(iB.data.admin.email, iB.data.admin.temporaryPassword);
-  await expect("old access token rejected after password change", call("GET", "/auth/me", { token: tmpA.data.accessToken }), 401);
-  await expect("old refresh cookie rejected after password change", call("POST", "/auth/refresh", { cookie: tmpA.cookie }), 401);
-  await expect("new session works", call("GET", "/admin/data/students", { token: adminA.token }), 200);
-  await expect("admin login with new password", login(iA.data.admin.email, NEW_PW), 200, (r) => r.data.user.mustChangePassword === false);
-  const AA = adminA.token, AB = adminB.token;
+  // ══ INSTITUTION ADMIN IDENTITY & ACTIVATION ═══════════════
+  group("Institution admin identity & activation");
+  const userA = iA.data.admin.userId;
+  ok("institution user ID follows TOW-<ABBR>-ADM-001", /^TOW-[A-Z0-9]{2,6}-ADM-\d{3}$/.test(String(userA)), String(userA));
+  ok("login URL is the branded institution route", iA.data.admin.loginUrl.endsWith(`/login/${iA.data.institution.slug}`), iA.data.admin.loginUrl);
+  ok("creation response never exposes a password", !/password/i.test(JSON.stringify(iA.data)), JSON.stringify(iA.data).slice(0, 200));
+  const pub = await expect("public institution branding by slug", call("GET", `/public/institutions/${iA.data.institution.slug}`), 200, (r) => r.data.institution.name.length > 0 && !("status" in r.data.institution));
+  ok("public branding carries no tenant internals", !/adminEmail|"plan"|institutionUserId/i.test(JSON.stringify(pub.data)));
+  await expect("unknown branding slug → 404", call("GET", "/public/institutions/no-such-institution-e2e"), 404);
+
+  // A pending administrator is created inactive and cannot sign in at all.
+  const iC = await mkInst("C");
+  const pendingPw = "PendingPass1";
+  await Admin.updateOne({ email: iC.data.admin.email }, { $set: { password: bcrypt.hashSync(pendingPw, 10) } });
+  await expect("pending administrator cannot sign in → 403", login(iC.data.admin.email, pendingPw), 403, (r) => /Activate/i.test(r.msg));
+  await expect("pending administrator cannot sign in with its user ID", loginWithId(iC.data.admin.userId, pendingPw), 403);
+  const pendingDetail = await call("GET", `/super-admin/institutions/${iC.data.institution._id}`, { token: SA });
+  ok("institution detail shows the primary admin as pending/inactive", pendingDetail.data?.primaryAdmin?.activationStatus === "pending" && pendingDetail.data.primaryAdmin.isActive === false);
+
+  const activationTokenA = await activateAdmin(iA.data.admin.email);
+  await activateAdmin(iB.data.admin.email);
+  await expect("activation link is single-use", call("POST", `/auth/activate/${activationTokenA}`, { body: { password: NEW_PW } }), 400);
+  await expect("login with the institution user ID", loginWithId(userA, NEW_PW), 200, (r) => r.data.user.institutionUserId === userA && r.data.user.institutionSlug === iA.data.institution.slug && r.data.user.institutionName === `E2E A ${RUN}`);
+  await expect("login with the email is case-insensitive", login(iA.data.admin.email.toUpperCase(), NEW_PW), 200);
+  await expect("login with a wrong password → 401", login(iA.data.admin.email, "WrongPass1"), 401);
+  const adminA = await login(iA.data.admin.email, NEW_PW);
+  await expect("activated admin reaches its own data", call("GET", "/admin/data/students", { token: adminA.data.accessToken }), 200);
+  await expect("admin login has no forced password change", login(iA.data.admin.email, NEW_PW), 200, (r) => r.data.user.mustChangePassword === false);
+
+  // Failure modes on throwaway institutions.
+  const iD = await mkInst("D");
+  const tokenD = linkTokenFrom(iD.data.admin.email, "activate");
+  await expect("activation with a malformed token → 400", call("POST", "/auth/activate/not-a-token", { body: { password: NEW_PW } }), 400);
+  await expect("activation with an unknown token → 400", call("POST", `/auth/activate/${"a".repeat(64)}`, { body: { password: NEW_PW } }), 400);
+  await expect("activation rejects a weak password", call("POST", `/auth/activate/${tokenD}`, { body: { password: "short" } }), 400);
+  await Admin.updateOne({ email: iD.data.admin.email }, { $set: { activationTokenExpiresAt: new Date(Date.now() - 1000) } });
+  await expect("expired activation link → 400", call("POST", `/auth/activate/${tokenD}`, { body: { password: NEW_PW } }), 400);
+  const iD2 = await mkInst("D Astra");
+  const tokenD2 = linkTokenFrom(iD2.data.admin.email, "activate");
+  await expect("a rejected password does not burn the activation link", call("POST", `/auth/activate/${tokenD2}`, { body: { password: "onlyletters" } }), 400);
+  await expect("the same link still activates afterwards", call("POST", `/auth/activate/${tokenD2}`, { body: { password: NEW_PW } }), 200);
+
+  // Tenant-ID uniqueness under concurrent creation (same abbreviation).
+  const [concA, concB] = await Promise.all([mkInst("Concurrent Alpha"), mkInst("Concurrent Astra")]);
+  ok("concurrent institution creation both succeed", concA.status === 201 && concB.status === 201, `${concA.status}/${concB.status}`);
+  ok("concurrent creation generates distinct user IDs", concA.data?.admin?.userId && concB.data?.admin?.userId && concA.data.admin.userId !== concB.data.admin.userId, `${concA.data?.admin?.userId} vs ${concB.data?.admin?.userId}`);
+  const slugDup = await expect("a colliding slug is suffixed, not rejected", call("POST", "/super-admin/institutions", { token: SA, body: { name: `E2E A ${RUN}.`, adminName: "Dup Slug", adminEmail: `dup.slug.${RUN}@e2e.dev` } }), 201, (r) => r.data.institution.slug !== iA.data.institution.slug && r.data.institution.slug.endsWith("-1"));
+  ok("both institutions keep unique slugs", slugDup.data.institution.slug !== iA.data.institution.slug);
+
+  // Existing institutions created before slugs existed are migrated safely.
+  const legacyName = `E2E Legacy College ${RUN}`;
+  const legacyExpected = legacyName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
+  const legacy = await Institution.create({ name: legacyName, type: "College", status: "active" });
+  ok("legacy institution starts without a slug", !legacy.slug);
+  await expect("legacy institution has no branded login yet", call("GET", `/public/institutions/${legacyExpected}`), 404);
+  const migrate = () => execFileSync(process.execPath, ["scripts/backfill-institution-slugs.js", "--apply"], { cwd: BACKEND_ROOT, env: { ...process.env, MONGO_URI: testUri, NODE_ENV: "development" }, stdio: "pipe" });
+  migrate();
+  const migrated = await Institution.findById(legacy._id).lean();
+  ok("migration assigns a URL-safe slug", /^[a-z0-9]+(-[a-z0-9]+)*$/.test(migrated.slug || ""), migrated.slug);
+  await expect("migrated institution serves its branding", call("GET", `/public/institutions/${migrated.slug}`), 200, (r) => r.data.institution.legalName === legacyName);
+  migrate();
+  ok("migration is idempotent", (await Institution.findById(legacy._id).lean()).slug === migrated.slug);
+
+  // ══ PASSWORD RECOVERY ════════════════════════════════════
+  group("Institution admin password recovery");
+  const RESET_PW = "ResetPass1" + RUN.slice(-4);
+  const iE = await mkInst("E Recovery");
+  await activateAdmin(iE.data.admin.email);
+  const recoverySession = await login(iE.data.admin.email, NEW_PW);
+  const forgotExisting = await call("POST", "/auth/forgot-password", { body: { identifier: iE.data.admin.email } });
+  const forgotMissing = await call("POST", "/auth/forgot-password", { body: { identifier: `ghost.${RUN}@e2e.dev` } });
+  ok("forgot-password is identical for existing and unknown accounts", forgotExisting.status === 200 && forgotMissing.status === 200 && JSON.stringify(forgotExisting.json) === JSON.stringify(forgotMissing.json), `${JSON.stringify(forgotExisting.json)} vs ${JSON.stringify(forgotMissing.json)}`);
+  ok("forgot-password reveals nothing about delivery or existence", !/delivered|token|userId|"email"/i.test(JSON.stringify(forgotExisting.json)) && Object.keys(forgotExisting.json.data ?? {}).length === 0, JSON.stringify(forgotExisting.json));
+  const resetTokenE = linkTokenFrom(iE.data.admin.email, "reset-password");
+  ok("reset email contains a single-use link", !!resetTokenE);
+  await expect("malformed reset token → 400", call("POST", "/auth/reset-password/zzz", { body: { password: RESET_PW } }), 400);
+  await expect("weak reset password → 400", call("POST", `/auth/reset-password/${resetTokenE}`, { body: { password: "weak" } }), 400);
+  await expect("reset the password", call("POST", `/auth/reset-password/${resetTokenE}`, { body: { password: RESET_PW } }), 200);
+  await expect("reset link is single-use", call("POST", `/auth/reset-password/${resetTokenE}`, { body: { password: RESET_PW } }), 400);
+  await expect("access token from before the reset is rejected", call("GET", "/auth/me", { token: recoverySession.data.accessToken }), 401);
+  await expect("refresh cookie from before the reset is rejected", call("POST", "/auth/refresh", { cookie: recoverySession.cookie }), 401);
+  await expect("login with the reset password", login(iE.data.admin.email, RESET_PW), 200);
+  await expect("the previous password no longer works", login(iE.data.admin.email, NEW_PW), 401);
+
+  // Expiry, and recovery by institution user ID.
+  await call("POST", "/auth/forgot-password", { body: { identifier: iE.data.admin.email } });
+  const expiredResetToken = linkTokenFrom(iE.data.admin.email, "reset-password");
+  await Admin.updateOne({ email: iE.data.admin.email }, { $set: { passwordResetTokenExpiresAt: new Date(Date.now() - 1000) } });
+  await expect("expired reset link → 400", call("POST", `/auth/reset-password/${expiredResetToken}`, { body: { password: RESET_PW } }), 400);
+  const beforeIdRequest = mailTo(iE.data.admin.email).filter((m) => /reset-password/.test(m.html)).length;
+  await expect("recovery accepts the institution user ID", call("POST", "/auth/forgot-password", { body: { identifier: iE.data.admin.userId } }), 200);
+  const afterIdRequest = mailTo(iE.data.admin.email).filter((m) => /reset-password/.test(m.html)).length;
+  ok("recovery by user ID sends a fresh link", afterIdRequest === beforeIdRequest + 1);
+
+  // A pending invitation is not a usable account, so it must never receive a
+  // self-service reset link (that would bypass activation entirely).
+  const iG = await mkInst("G Pending Recovery");
+  const pendingResetsBefore = mailTo(iG.data.admin.email).filter((m) => /reset-password/.test(m.html)).length;
+  await expect("pending account recovery request is accepted generically", call("POST", "/auth/forgot-password", { body: { identifier: iG.data.admin.email } }), 200);
+  const pendingResetsAfter = mailTo(iG.data.admin.email).filter((m) => /reset-password/.test(m.html)).length;
+  ok("pending account receives no reset link", pendingResetsAfter === pendingResetsBefore, `${pendingResetsBefore} → ${pendingResetsAfter}`);
+
+  // ══ SUPER ADMIN — PRIMARY ADMIN CONTROLS ═════════════════
+  group("Super Admin: primary administrator controls");
+  const iF = await mkInst("F Controls");
+  const F_ID = iF.data.institution._id;
+  await expect("institution admin cannot resend invitations", call("POST", `/super-admin/institutions/${F_ID}/admin/resend-invitation`, { token: adminA.data.accessToken }), 403);
+  const detailF = await expect("institution detail exposes the primary admin", call("GET", `/super-admin/institutions/${F_ID}`, { token: SA }), 200, (r) => r.data.primaryAdmin?.institutionUserId === iF.data.admin.userId && r.data.primaryAdmin.activationStatus === "pending");
+  ok("institution detail shows activation status", detailF.data.primaryAdmin.isActive === false);
+  const firstTokenF = linkTokenFrom(iF.data.admin.email, "activate");
+  await expect("resend the invitation", call("POST", `/super-admin/institutions/${F_ID}/admin/resend-invitation`, { token: SA }), 200, (r) => r.data.userId === iF.data.admin.userId);
+  await expect("resending invalidates the previous link", call("POST", `/auth/activate/${firstTokenF}`, { body: { password: NEW_PW } }), 400);
+  await activateAdmin(iF.data.admin.email);
+  await expect("resend after activation → 409", call("POST", `/super-admin/institutions/${F_ID}/admin/resend-invitation`, { token: SA }), 409);
+  const fSession = await login(iF.data.admin.email, NEW_PW);
+  await expect("reset activation", call("POST", `/super-admin/institutions/${F_ID}/admin/reset-activation`, { token: SA }), 200);
+  // Deactivation is checked before token age, so the old token is refused as
+  // a deactivated account rather than an expired session — either way it is dead.
+  await expect("reset activation ends the existing session", call("GET", "/auth/me", { token: fSession.data.accessToken }), [401, 403]);
+  await expect("reset activation blocks refresh", call("POST", "/auth/refresh", { cookie: fSession.cookie }), 401);
+  await expect("administrator is pending again after reset", login(iF.data.admin.email, NEW_PW), 403);
+  await activateAdmin(iF.data.admin.email);
+
+  await expect("replace the primary administrator", call("POST", `/super-admin/institutions/${F_ID}/admin/replace`, { token: SA, body: { name: "Replacement Admin", email: `admin.replaced.${RUN}@e2e.dev` } }), 201, (r) => /^TOW-[A-Z0-9]{2,6}-ADM-\d{3}$/.test(r.data.admin.userId));
+  await expect("the previous administrator is locked out", login(iF.data.admin.email, NEW_PW), 403);
+  const oldAdminResetsBefore = mailTo(iF.data.admin.email).filter((m) => /reset-password/.test(m.html)).length;
+  await call("POST", "/auth/forgot-password", { body: { identifier: iF.data.admin.email } });
+  ok(
+    "a deactivated administrator cannot self-recover",
+    mailTo(iF.data.admin.email).filter((m) => /reset-password/.test(m.html)).length === oldAdminResetsBefore
+  );
+  const replacedAdmin = await Admin.findOne({ email: `admin.replaced.${RUN}@e2e.dev` }).lean();
+  await expect("the new administrator starts pending", login(replacedAdmin.email, "anything1"), 401);
+  const detailAfterReplace = await call("GET", `/super-admin/institutions/${F_ID}`, { token: SA });
+  ok("institution detail follows the new primary admin", detailAfterReplace.data.primaryAdmin.email === replacedAdmin.email && detailAfterReplace.data.primaryAdmin.isActive === false);
+  ok("institution contact email follows the new primary admin", detailAfterReplace.data.institution.adminEmail === replacedAdmin.email);
+  await expect("replace with an invalid email → 400", call("POST", `/super-admin/institutions/${F_ID}/admin/replace`, { token: SA, body: { name: "x", email: "nope" } }), 400);
+  await activateAdmin(replacedAdmin.email);
+  await expect("the replacement administrator can sign in", loginWithId(replacedAdmin.institutionUserId, NEW_PW), 200);
+  await expect("replace on an unknown institution → 404", call("POST", "/super-admin/institutions/000000000000000000000000/admin/replace", { token: SA, body: { name: "x", email: `x.${RUN}@e2e.dev` } }), 404);
+
+  const AA = adminA.data.accessToken, AB = (await login(iB.data.admin.email, NEW_PW)).data.accessToken;
+
+  // ══ INSTITUTION PROFILE & ACADEMIC POLICY ═══════════════
+  group("Institution profile & academic policy");
+  await expect("admin reads its own template and policy", call("GET", "/institution/profile", { token: AA }), 200, (r) =>
+    r.data.template.id === "college" && r.data.template.terms.term === "Semester" &&
+    r.data.academicPolicy.gradingScale === "cgpa10" && r.data.academicPolicy.passPercentage === 40 &&
+    Array.isArray(r.data.gradingScales) && r.data.gradingScales.length === 3 &&
+    r.data.gradingScales.some((s) => s.id === "percentage" && Array.isArray(s.bands)));
+  await expect("the other institution keeps its own defaults", call("GET", "/institution/profile", { token: AB }), 200, (r) => r.data.academicPolicy.passPercentage === 40);
+  await expect("unknown grading scale → 400", call("PUT", "/admin/institution/academic-policy", { token: AA, body: { gradingScale: "stars" } }), 400);
+  await expect("out-of-range pass mark → 400", call("PUT", "/admin/institution/academic-policy", { token: AA, body: { passPercentage: 101 } }), 400);
+  await expect("fractional attendance minimum → 400", call("PUT", "/admin/institution/academic-policy", { token: AA, body: { attendanceMinimum: 75.5 } }), 400);
+  await expect("non-boolean rankings flag → 400", call("PUT", "/admin/institution/academic-policy", { token: AA, body: { showRankings: "yes" } }), 400);
+  await expect("empty policy update → 400", call("PUT", "/admin/institution/academic-policy", { token: AA, body: {} }), 400);
+  await expect("update the academic policy", call("PUT", "/admin/institution/academic-policy", { token: AA, body: { passPercentage: 45, attendanceMinimum: 70, showRankings: false } }), 200, (r) =>
+    r.data.academicPolicy.passPercentage === 45 && r.data.academicPolicy.attendanceMinimum === 70 && r.data.academicPolicy.showRankings === false && r.data.template.features.leaderboard === false);
+  await expect("the policy is applied for the institution", call("GET", "/institution/profile", { token: AA }), 200, (r) => r.data.academicPolicy.passPercentage === 45 && r.data.academicPolicy.showRankings === false);
+  await expect("policy changes do not leak to another institution", call("GET", "/institution/profile", { token: AB }), 200, (r) => r.data.academicPolicy.passPercentage === 40 && r.data.academicPolicy.showRankings === true);
+  await expect("policy change is audit-logged", call("GET", "/super-admin/audit-logs?limit=100", { token: SA }), 200, (r) => r.data.logs.some((l) => l.action === "institution.academic_policy_updated"));
+  await call("PUT", "/admin/institution/academic-policy", { token: AA, body: { passPercentage: 40, attendanceMinimum: 75, showRankings: true } });
 
   // ══ ADMIN — academic structure ═══════════════════════════
   group("Admin: streams / batches / subjects");
@@ -643,6 +840,63 @@ async function main() {
   await expect("delete stream", call("DELETE", `/admin/streams/${emptyStream.data.stream.id}`, { token: AA }), 200);
 
   // ══ AUTH SWEEP: every protected route rejects anonymous calls ══
+  // ══ SECURITY: public token endpoints ══════════════════════
+  group("Security: public token endpoints");
+  const forgotLeak = await call("POST", "/auth/forgot-password", { body: { identifier: `ghost2.${RUN}@e2e.dev` } });
+  ok("recovery response carries no token or delivery metadata", !/token|delivered|institutionUser/i.test(JSON.stringify(forgotLeak.json)), JSON.stringify(forgotLeak.json));
+  const badToken = "b".repeat(64);
+  const activateLeak = await call("POST", `/auth/activate/${badToken}`, { body: { password: NEW_PW } });
+  ok("activation errors never echo the token or its hash", !JSON.stringify(activateLeak.json).includes(badToken) && !/hash/i.test(JSON.stringify(activateLeak.json)));
+  ok("activation never returns a session", !/accessToken|refreshToken/.test(JSON.stringify(activateLeak.json)));
+  const resetLeak = await call("POST", `/auth/reset-password/${badToken}`, { body: { password: NEW_PW } });
+  ok("reset errors never echo the token", !JSON.stringify(resetLeak.json).includes(badToken));
+
+  // ══ SELF-SERVICE RECOVERY FOR FACULTY AND STUDENTS ══════
+  group("Faculty & student password recovery");
+
+  // Student: the same emailed single-use link, the same session revocation.
+  const stuResetPw = "StudentReset1" + RUN.slice(-4);
+  const stuResetBefore = mailTo(`other.${RUN}@e2e.dev`).filter((m) => /reset-password/.test(m.html)).length;
+  await expect("student recovery request is accepted", call("POST", "/auth/forgot-password", { body: { identifier: `other.${RUN}@e2e.dev` } }), 200);
+  const stuResetToken = linkTokenFrom(`other.${RUN}@e2e.dev`, "reset-password");
+  ok("student recovery sends a reset link", !!stuResetToken && mailTo(`other.${RUN}@e2e.dev`).filter((m) => /reset-password/.test(m.html)).length === stuResetBefore + 1);
+  await expect("student reset link sets a new password", call("POST", `/auth/reset-password/${stuResetToken}`, { body: { password: stuResetPw } }), 200);
+  await expect("student's previous session is revoked", call("GET", "/auth/me", { token: stuB.token }), 401);
+  await expect("student signs in with the reset password", login(`other.${RUN}@e2e.dev`, stuResetPw), 200, (r) => r.data.role === "student");
+
+  // Faculty: recovery by email works for institution faculty too.
+  const facEmail = `recover.faculty.${RUN}@e2e.dev`;
+  const rf = await expect("create recoverable faculty", call("POST", "/admin/faculty", { token: AA, body: { name: "Recovery Faculty", email: facEmail, department: "Physics" } }), 201, (r) => !!r.data.credentials.temporaryPassword);
+  const rfSession = await activate(facEmail, rf.data.credentials.temporaryPassword);
+  const facResetPw = "FacultyReset1" + RUN.slice(-4);
+  await expect("faculty recovery request is accepted", call("POST", "/auth/forgot-password", { body: { identifier: facEmail } }), 200);
+  const facResetToken = linkTokenFrom(facEmail, "reset-password");
+  ok("faculty recovery sends a reset link", !!facResetToken);
+  await expect("faculty reset link sets a new password", call("POST", `/auth/reset-password/${facResetToken}`, { body: { password: facResetPw } }), 200);
+  await expect("faculty's previous session is revoked", call("GET", "/auth/me", { token: rfSession.token }), 401);
+  await expect("faculty signs in with the reset password", login(facEmail, facResetPw), 200, (r) => r.data.role === "faculty");
+
+  // A reset never reactivates a deactivated account, even with a valid token.
+  const stuDeactivated = await Student.findOne({ email: `other.${RUN}@e2e.dev` }).lean();
+  await Admin.updateOne({ _id: iE.data.admin.id }, { $set: { isActive: false } });
+  const deactivatedResetBefore = mailTo(iE.data.admin.email).filter((m) => /reset-password/.test(m.html)).length;
+  await call("POST", "/auth/forgot-password", { body: { identifier: iE.data.admin.email } });
+  ok(
+    "a deactivated administrator gets no reset link",
+    mailTo(iE.data.admin.email).filter((m) => /reset-password/.test(m.html)).length === deactivatedResetBefore
+  );
+  await Admin.updateOne({ _id: iE.data.admin.id }, { $set: { isActive: true } });
+  ok("recovery leaves unrelated accounts untouched", !!stuDeactivated && stuDeactivated.isActive === true);
+  // The per-IP bucket is shared by activate/forgot/reset; run this last so it
+  // cannot interfere with the valid flows above.
+  let tokenLimited = false;
+  for (let i = 0; i < 30 && !tokenLimited; i++) {
+    const r = await call("POST", `/auth/activate/${"c".repeat(64)}`, { body: { password: NEW_PW } });
+    if (r.status === 429) tokenLimited = true;
+  }
+  ok("repeated activation attempts are rate limited", tokenLimited);
+
+
   group("Authorization sweep (every route)");
   const routes = routeTable();
   let anonFail = [];
@@ -664,6 +918,51 @@ async function main() {
     ok(`${who} gets 403 on every ${prefix} route`, wrong.length === 0, wrong.slice(0, 5).join("; "));
   }
 
+  // Production must refuse to boot with missing security-critical config.
+  // Kept last: spawning a separate process takes longer than the test
+  // server's keep-alive timeout, so running it between HTTP checks would
+  // leave a dead pooled socket for the next request.
+  const productionGuard = () => {
+    try {
+      execFileSync(process.execPath, ["server.js"], {
+        cwd: BACKEND_ROOT,
+        env: {
+          ...process.env,
+          NODE_ENV: "production",
+          PORT: "5098",
+          APP_URL: "",
+          CLIENT_ORIGIN: "",
+          SMTP_HOST: "",
+          SMTP_USER: "",
+          SMTP_PASS: "",
+          JWT_ACCESS_SECRET: "a".repeat(64),
+          JWT_REFRESH_SECRET: "b".repeat(64),
+          SUPER_ADMIN_PASSWORD: "NotTheDocumentedDefault1",
+        },
+        stdio: "pipe",
+        timeout: 20000,
+      });
+      return false;
+    } catch (err) {
+      return err.status === 1 && /Refusing to start/.test(String(err.stderr || ""));
+    }
+  };
+  ok("production refuses to start without APP_URL and SMTP", productionGuard());
+
+  // Tokens travel in URLs; the request log must never contain one in clear.
+  const logPath = process.env.E2E_SERVER_LOG;
+  if (logPath && fs.existsSync(logPath)) {
+    await sleep(300);
+    const requestLog = fs.readFileSync(logPath, "utf8");
+    const secrets = [activationTokenA, tokenD2, resetTokenE, expiredResetToken, stuResetToken, facResetToken, badToken];
+    const leaked = secrets.filter((t) => t && requestLog.includes(t));
+    ok(
+      "request logs redact activation and reset tokens",
+      leaked.length === 0 && requestLog.includes("/activate/[redacted]") && requestLog.includes("/reset-password/[redacted]"),
+      leaked.length ? `${leaked.length} token(s) present in logs` : "redacted"
+    );
+  }
+
   // ══ COVERAGE ═════════════════════════════════════════════
   group("Coverage");
   const norm = (p) => p.replace(/\/[0-9a-f]{24}(?=\/|$)/g, "/:id").replace(/\/[0-9a-f]{64}(?=\/|$)/g, "/:token");
@@ -674,6 +973,7 @@ async function main() {
   });
   ok(`every backend route exercised (${routes.length - untested.length}/${routes.length})`, untested.length === 0, untested.map((r) => `${r.method} ${r.path}`).join(", "));
 
+  await mongoose.disconnect().catch(() => {});
   const failed = results.filter((r) => !r.pass);
   console.log(`\n══════ ${results.length - failed.length}/${results.length} checks passed ══════`);
   if (failed.length) {

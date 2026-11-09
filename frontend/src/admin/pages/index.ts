@@ -1,3 +1,4 @@
+export { AcademicPolicySettings } from '../components/pages/AcademicPolicySettings';
 export { AcademicStructure } from '../components/pages/AcademicStructure';
 export { Analytics } from '../components/pages/Analytics';
 export { AssessmentManagement } from '../components/pages/AssessmentManagement';

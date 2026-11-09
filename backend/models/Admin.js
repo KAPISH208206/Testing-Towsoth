@@ -7,7 +7,15 @@ const adminSchema = new mongoose.Schema({
   password: { type: String, required: true, minlength: 6, select: false },
   role: { type: String, enum: ["admin"], default: "admin" },
   adminType: { type: String, enum: ["institution_admin"], default: "institution_admin" },
-  institutionUserId: { type: String, unique: true, sparse: true, immutable: true, trim: true },
+  institutionUserId: {
+    type: String,
+    unique: true,
+    sparse: true,
+    immutable: true,
+    trim: true,
+    uppercase: true,
+    match: [/^TOW-[A-Z0-9]{2,6}-ADM-\d{3,}$/, "Institution user ID must look like TOW-ABC-ADM-001."],
+  },
   institutionName: { type: String, default: "Towsoth Edu" },
   institutionId: { type: String, default: null },
   avatar: { type: String, default: null },
@@ -36,5 +44,9 @@ adminSchema.methods.matchPassword = async function (plain) {
 };
 
 adminSchema.index({ institutionId: 1 });
+adminSchema.index({ institutionId: 1, isMaster: 1 });
+// Activation and reset links are looked up by hash on unauthenticated routes.
+adminSchema.index({ activationTokenHash: 1 }, { sparse: true });
+adminSchema.index({ passwordResetTokenHash: 1 }, { sparse: true });
 
 module.exports = mongoose.model("Admin", adminSchema);

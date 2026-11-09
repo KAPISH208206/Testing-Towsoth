@@ -21,6 +21,10 @@ const facultySchema = new mongoose.Schema({
   sessionsInvalidatedAt: { type: Date, default: null },
   // Set for admin-issued temporary passwords; cleared on first password change.
   mustChangePassword: { type: Boolean, default: false },
+  // Self-service password recovery: only the SHA-256 hash of the emailed
+  // token is stored, it is single-use, and it expires (see authController).
+  passwordResetTokenHash: { type: String, select: false, default: null },
+  passwordResetTokenExpiresAt: { type: Date, select: false, default: null },
 }, { timestamps: true });
 
 facultySchema.pre("save", async function (next) {
@@ -33,5 +37,6 @@ facultySchema.methods.matchPassword = async function (plain) {
 };
 
 facultySchema.index({ institutionId: 1 });
+facultySchema.index({ passwordResetTokenHash: 1 }, { sparse: true });
 
 module.exports = mongoose.model("Faculty", facultySchema);

@@ -104,6 +104,10 @@ const studentSchema = new mongoose.Schema(
     sessionsInvalidatedAt: { type: Date, default: null },
     // Set for admin-issued temporary passwords; cleared on first password change.
     mustChangePassword: { type: Boolean, default: false },
+    // Self-service password recovery: only the SHA-256 hash of the emailed
+    // token is stored, it is single-use, and it expires (see authController).
+    passwordResetTokenHash: { type: String, select: false, default: null },
+    passwordResetTokenExpiresAt: { type: Date, select: false, default: null },
     // Filled in by the student themself on the self-enrollment (joining
     // link) form. All optional — students created directly by Admin
     // (createStudent) never populate these, and that's fine.
@@ -143,5 +147,7 @@ studentSchema.index({ institutionId: 1 });
 // findOne() pre-check in createStudent, which is vulnerable to a lost race
 // between two simultaneous requests. This closes that gap for real.
 studentSchema.index({ rollNo: 1, batchId: 1 }, { unique: true });
+// Reset links are looked up by hash on an unauthenticated route.
+studentSchema.index({ passwordResetTokenHash: 1 }, { sparse: true });
 
 module.exports = mongoose.model("Student", studentSchema);

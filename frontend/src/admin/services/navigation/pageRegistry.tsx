@@ -1,3 +1,4 @@
+import { AcademicPolicySettings } from '../../pages';
 import { AcademicStructure } from '../../pages';
 import { Analytics } from '../../pages';
 import { AssessmentManagement } from '../../pages';
@@ -49,6 +50,7 @@ const pageRegistry: Record<PageKey, PageRenderer> = {
   timetable: () => <TimetableManagement />,
   analytics: () => <Analytics />,
   system: () => <SystemControl />,
+  'academic-policy': () => <AcademicPolicySettings />,
   branding: () => <InstitutionBrandingSettings />,
   'branding-settings': () => <BrandingSettings />,
   global: () => <TowsothGlobal />,

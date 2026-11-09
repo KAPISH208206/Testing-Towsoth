@@ -5,7 +5,16 @@
 //  Refresh: HttpOnly cookie handled automatically by the browser
 // ─────────────────────────────────────────────────────────────
 
-const BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://localhost:5000/api";
+// In production the API URL is always explicit (Vercel sets
+// VITE_API_BASE_URL). Falling back to localhost in a deployed bundle would
+// silently send real users' requests to their own machine, so the fallback is
+// same-origin and missing configuration is reported loudly instead.
+const BASE_URL =
+  import.meta.env.VITE_API_BASE_URL ||
+  (import.meta.env.DEV ? "http://localhost:5000/api" : "/api");
+if (import.meta.env.PROD && !import.meta.env.VITE_API_BASE_URL) {
+  console.error("VITE_API_BASE_URL is not set — the frontend cannot reach the API.");
+}
 
 /** Error thrown for any non-2xx response; carries the HTTP status and server code. */
 export class ApiError extends Error {

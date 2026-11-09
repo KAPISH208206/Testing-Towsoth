@@ -20,6 +20,7 @@ export const PAGE_KEYS = [
   'timetable',
   'analytics',
   'system',
+  'academic-policy',
   'branding',
   'branding-settings',
   'global',

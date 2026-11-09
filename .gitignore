@@ -7,6 +7,11 @@ dist/
 **/dist/
 build/
 **/build/
+# e2e test mailbox (activation/reset links) — local test runs only
+backend/tests/.mail.jsonl
+backend/tests/.server.log
+frontend/tests/.browser-*.log
+frontend/tests/.browser-mail.jsonl
 
 # Environment variables
 .env
