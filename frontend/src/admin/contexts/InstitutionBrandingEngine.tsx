@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, ReactNode, useEffect } from 'react';
 import { logger } from '../utils/logger';
 import { adminApi } from '../services/apiClient';
+import { useSession } from '../../auth/SessionContext';
 
 // Branding Configuration
 export interface BrandingConfig {
@@ -110,6 +111,7 @@ const toServer = (b: Partial<BrandingConfig>) => {
 };
 
 export function InstitutionBrandingProvider({ children }: { children: ReactNode }) {
+  const { session } = useSession();
   const [state, setState] = useState<InstitutionBrandingState>({
     branding: DEFAULT_BRANDING,
     previewBranding: null,
@@ -169,8 +171,8 @@ export function InstitutionBrandingProvider({ children }: { children: ReactNode 
     const logEntry: BrandingAuditLog = {
       id: crypto.randomUUID(),
       institutionId: state.branding.institutionId,
-      adminId: 'current-admin', // TODO: Replace with actual admin ID
-      adminName: 'Current Admin', // TODO: Replace with actual admin name
+      adminId: session.userId,
+      adminName: session.name,
       action,
       field,
       oldValue,

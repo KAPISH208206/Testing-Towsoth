@@ -147,12 +147,16 @@ node scripts/ai/verify-project --build  # also runs production build
 - Faculty panel frontend exists and is crawled end to end (dashboard, subjects, assessments, attendance, reports, communication, AI assistant); it is no longer a placeholder.
 - No "Add Stream" / "Add Batch" / "Add Subject" buttons in Admin UI — endpoints exist,
   no UI wired yet (`POST /api/admin/streams`, `/api/admin/batches`).
-- Super Admin sections with mock-only data (no backend): Billing, Security Center,
-  Governance, Compliance, System Logs (infra), AI Control Center, Roles & Permissions.
-- Student joining-link self-enrollment: UI exists, not backed by a real API yet.
+- Super Admin Billing, Governance, Compliance, and infrastructure System Logs
+  remain intentionally limited where no corresponding billing/observability
+  backend exists; Security Center and AI Control Center use their implemented
+  security-event/usage endpoints.
+- Student joining-link self-enrollment is backed by public enrollment endpoints
+  and is covered by the backend E2E suite.
 - No frontend unit-test runner is configured; `npm run audit:browser` is a Playwright smoke crawl, not a unit suite.
 - Rate limiting uses an in-memory store (per process), and institution status is cached in memory per process: a single backend instance is the supported topology.
-- Two moderate `react-router` advisories remain; the fix requires a breaking v7 upgrade.
+- React Router is on the patched v7 line; route compatibility must be rechecked
+  after future dependency upgrades.
 - GitHub Copilot does not natively discover `.agents/skills/` — skills must be
   referenced explicitly by path in prompts.
 

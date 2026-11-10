@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, ReactNode, useEffect } from 'react';
 import { logger } from '../utils/logger';
 import { safeJsonParse, safeJsonStringify } from '../utils/storageUtils';
+import { useSession } from '../../auth/SessionContext';
 
 export type AdminMode = 'onboarding' | 'operational' | 'analytical' | 'power';
 
@@ -331,6 +332,7 @@ const MODE_BEHAVIORS: Record<AdminMode, ModeBehavior> = {
 const STORAGE_KEY = 'adminModeEngineState';
 
 export function AdminModeEngineProvider({ children }: { children: ReactNode }) {
+  const { session } = useSession();
   const [state, setState] = useState<AdminModeEngineState>(() => {
     const saved = localStorage.getItem(STORAGE_KEY);
     const parsed = safeJsonParse<AdminModeEngineState | null>(saved, null);
@@ -356,8 +358,8 @@ export function AdminModeEngineProvider({ children }: { children: ReactNode }) {
       auditLog: [
         {
           id: crypto.randomUUID(),
-          adminId: 'current-admin',
-          adminName: 'Current Admin',
+          adminId: session.userId,
+          adminName: session.name,
           action: 'mode-changed',
           newValue: 'operational',
           timestamp: new Date().toISOString(),
@@ -394,8 +396,8 @@ export function AdminModeEngineProvider({ children }: { children: ReactNode }) {
   ) => {
     const logEntry: AdminModeAuditLog = {
       id: crypto.randomUUID(),
-      adminId: 'current-admin', // TODO: Replace with actual admin ID from auth context
-      adminName: 'Current Admin', // TODO: Replace with actual admin name
+      adminId: session.userId,
+      adminName: session.name,
       action,
       oldValue,
       newValue,

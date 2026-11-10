@@ -30,6 +30,7 @@ export function RevisionPlanPage({ onNavigate }: RevisionPlanPageProps) {
   const [priority, setPriority] = useState<'high' | 'medium' | 'low'>('medium');
   const [revisionBlocks, setRevisionBlocks] = useState<RevisionBlock[]>([]);
   const [showSuccess, setShowSuccess] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
     let isMounted = true;
@@ -91,6 +92,7 @@ export function RevisionPlanPage({ onNavigate }: RevisionPlanPageProps) {
   };
 
   const handleSavePlan = async () => {
+    setSaveError(null);
     if (revisionBlocks.length === 0) {
       alert('Please add at least one revision block');
       return;
@@ -112,8 +114,9 @@ export function RevisionPlanPage({ onNavigate }: RevisionPlanPageProps) {
           })
         )
       );
-    } catch {
-      // Non-blocking — still show success even if API is slow
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : 'Unable to save the revision plan.');
+      return;
     }
 
     setShowSuccess(true);
@@ -181,6 +184,12 @@ export function RevisionPlanPage({ onNavigate }: RevisionPlanPageProps) {
                 Your plan has been saved. Redirecting to analytics...
               </div>
             </div>
+          </div>
+        )}
+        {saveError && (
+          <div role="alert" className="p-4 border-l-4" style={{ background: '#fef2f2', borderColor: '#dc2626', color: '#991b1b' }}>
+            <div className="text-sm font-bold">Revision plan was not saved.</div>
+            <div className="text-xs mt-1">{saveError}</div>
           </div>
         )}
 

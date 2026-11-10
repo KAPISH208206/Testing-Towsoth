@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { ArrowLeft, Play, Pause, Volume2, VolumeX, Maximize, Minimize, Settings, Bookmark, Download, Lightbulb, MessageSquare, CheckCircle2, SkipForward, SkipBack, Clock, User, Star, FileText, Share2, Flag, ThumbsUp, Send, Plus } from 'lucide-react';
+import { ArrowLeft, Play, Pause, Volume2, VolumeX, Maximize, Minimize, Settings, Bookmark, Lightbulb, MessageSquare, CheckCircle2, SkipForward, SkipBack, Clock, User, Star, FileText, Share2, Flag, ThumbsUp, Send, Plus } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
 import { getVideoPlayerSupportData, type DiscussionThread, type TranscriptItem } from '@/services/subjectResourceService';
 
@@ -136,10 +136,6 @@ export function VideoPlayerPage({ lesson, onBack, onComplete }: VideoPlayerPageP
       setNotes([...notes, newNote]);
       setNoteText('');
     }
-  };
-
-  const handleDownload = () => {
-    alert('Downloading video... This would start a download in a real implementation.');
   };
 
   const handleBookmark = () => {
@@ -378,19 +374,6 @@ export function VideoPlayerPage({ lesson, onBack, onComplete }: VideoPlayerPageP
               </button>
 
               <button
-                onClick={handleDownload}
-                className="flex items-center gap-2 px-4 py-2 text-xs font-bold uppercase tracking-wide transition-all"
-                style={{
-                  background: 'var(--bg-secondary)',
-                  color: 'var(--text-primary)',
-                  border: '1px solid var(--border-soft)',
-                }}
-              >
-                <Download className="w-4 h-4" />
-                <span>Download</span>
-              </button>
-
-              <button
                 onClick={() => setShowTranscript(!showTranscript)}
                 className="flex items-center gap-2 px-4 py-2 text-xs font-bold uppercase tracking-wide transition-all"
                 style={{
@@ -495,10 +478,14 @@ export function VideoPlayerPage({ lesson, onBack, onComplete }: VideoPlayerPageP
               <div className="space-y-4">
                 {/* Add Comment */}
                 <div className="p-4 border" style={{ background: 'var(--bg-secondary)', borderColor: 'var(--border-soft)' }}>
+                  <p className="mb-3 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    Discussion is read-only until persistent comments are enabled for this lesson.
+                  </p>
                   <textarea
                     value={discussionText}
                     onChange={(e) => setDiscussionText(e.target.value)}
                     placeholder="Ask a question or share your thoughts..."
+                    disabled
                     className="w-full px-3 py-2 text-sm mb-3 resize-none"
                     style={{
                       background: 'var(--bg-card)',
@@ -508,12 +495,8 @@ export function VideoPlayerPage({ lesson, onBack, onComplete }: VideoPlayerPageP
                     }}
                   />
                   <button
-                    onClick={() => {
-                      if (discussionText.trim()) {
-                        alert('Comment posted!');
-                        setDiscussionText('');
-                      }
-                    }}
+                    type="button"
+                    disabled
                     className="flex items-center gap-2 px-4 py-2 text-xs font-bold uppercase"
                     style={{
                       background: 'var(--accent-primary)',
@@ -521,7 +504,7 @@ export function VideoPlayerPage({ lesson, onBack, onComplete }: VideoPlayerPageP
                     }}
                   >
                     <Send className="w-4 h-4" />
-                    Post Comment
+                    Comments unavailable
                   </button>
                 </div>
 
@@ -649,6 +632,8 @@ export function VideoPlayerPage({ lesson, onBack, onComplete }: VideoPlayerPageP
             {/* Quick Actions */}
             <div className="space-y-2 mb-6">
               <button 
+                type="button"
+                disabled
                 className="w-full flex items-center justify-between px-4 py-3 text-sm font-medium transition-all"
                 style={{
                   background: 'var(--bg-secondary)',
@@ -657,9 +642,11 @@ export function VideoPlayerPage({ lesson, onBack, onComplete }: VideoPlayerPageP
                 }}
               >
                 <span>📄 Lecture Notes PDF</span>
-                <Download className="w-4 h-4" />
+                <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>Downloads unavailable</span>
               </button>
               <button 
+                type="button"
+                disabled
                 className="w-full flex items-center justify-between px-4 py-3 text-sm font-medium transition-all"
                 style={{
                   background: 'var(--bg-secondary)',
@@ -668,9 +655,11 @@ export function VideoPlayerPage({ lesson, onBack, onComplete }: VideoPlayerPageP
                 }}
               >
                 <span>📝 Practice Problems</span>
-                <Download className="w-4 h-4" />
+                <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>Downloads unavailable</span>
               </button>
               <button 
+                type="button"
+                disabled
                 className="w-full flex items-center justify-between px-4 py-3 text-sm font-medium transition-all"
                 style={{
                   background: 'var(--bg-secondary)',
@@ -679,7 +668,7 @@ export function VideoPlayerPage({ lesson, onBack, onComplete }: VideoPlayerPageP
                 }}
               >
                 <span>📊 Formula Sheet</span>
-                <Download className="w-4 h-4" />
+                <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>Downloads unavailable</span>
               </button>
             </div>
 
