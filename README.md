@@ -1,7 +1,7 @@
 # Towsoth Edu — Unified Platform
 
-One React app (port 3000) serving Student, Admin, and Super Admin panels, backed by
-one Express + MongoDB server (port 5000). Faculty has a backend role but no UI yet.
+One React app (port 3000) serving Student, Faculty, Admin, and Super Admin panels, backed by
+one Express + MongoDB server (port 5000).
 
 ---
 
@@ -19,9 +19,10 @@ towsoth-edu/
 └── frontend/                ← unified React app, port 3000
     └── src/
         ├── App.tsx           ← root router: one login, then /student|/admin|/super-admin|/faculty
-        ├── student/          ← student panel (untouched internals)
-        ├── admin/            ← admin panel (untouched internals)
-        └── superadmin/       ← super admin panel (untouched internals)
+        ├── student/          ← student panel
+        ├── faculty/          ← faculty panel
+        ├── admin/            ← admin panel
+        └── superadmin/       ← super admin panel
 ```
 
 ---
@@ -233,15 +234,14 @@ This is the fastest way for me to fix it precisely rather than guessing.
 
 ---
 
-## 6. Known, Already-Acknowledged Gaps (not bugs — just not built yet)
+## 6. Known, Already-Acknowledged Gaps
 
-- Faculty has no panel UI yet — backend role/login works, frontend shows a placeholder.
 - No "Add Stream" / "Add Batch" / "Add Subject" buttons in the Admin UI yet — the
-  backend endpoints exist (tested manually per 4.5 above), but only Student/Faculty
-  creation has a UI button so far.
-- Super Admin's Billing, Security Center, Governance, Compliance, System Logs (the
-  infra-log one, not Audit Logs), AI Control Center, and Roles & Permissions sections
-  are still UI-only mock data — no backend exists for these by design (no real
-  subscription billing or security-event pipeline exists yet).
-- The "joining link" self-service student onboarding flow (separate from the direct
-  Add Student modal) is UI-only, not backed by a real API yet.
+  backend endpoints exist (`POST /api/admin/streams`, `POST /api/admin/batches`),
+  while Student and Faculty creation have full UI modals.
+- Super Admin's Billing, Governance, Compliance, and infrastructure System Logs
+  remain limited where no corresponding external billing or observability backend exists.
+  Security Center and AI Control Center are backed by real security-event and usage endpoints.
+- Student joining-link self-enrollment is backed by real backend endpoints (`/api/public`)
+  and admin link management (`/api/admin/joining-links`).
+

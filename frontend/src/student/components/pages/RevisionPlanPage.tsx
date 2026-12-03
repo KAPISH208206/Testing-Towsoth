@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 import { ArrowLeft, Calendar, Clock, Target, Brain, Plus, Trash2, CheckCircle2, AlertCircle, Zap, TrendingUp } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
 import { getRevisionPlannerConfig } from '@/services/plannerService';
@@ -62,7 +63,7 @@ export function RevisionPlanPage({ onNavigate }: RevisionPlanPageProps) {
     }
 
     if (selectedTopics.length === 0) {
-      alert('Please select at least one topic');
+      toast.error('Please select at least one topic');
       return;
     }
 
@@ -94,7 +95,7 @@ export function RevisionPlanPage({ onNavigate }: RevisionPlanPageProps) {
   const handleSavePlan = async () => {
     setSaveError(null);
     if (revisionBlocks.length === 0) {
-      alert('Please add at least one revision block');
+      toast.error('Please add at least one revision block');
       return;
     }
 

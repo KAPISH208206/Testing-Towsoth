@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Search, Download, Plus, MoreVertical, Users, Circle } from 'lucide-react';
+import { Search, Download, Plus, MoreVertical, Users, Circle, X } from 'lucide-react';
+import { toast } from 'sonner';
 import { useStaffManagementData } from '../../hooks/useStaffManagementData';
 import { useData } from '../../contexts/DataContext';
 import { toCsv } from '../../../services/csv';
+
+type ConfirmDialog = { type: 'deactivate' | 'delete'; id: string; name: string } | null;
 
 export function StaffManagement() {
   const {
@@ -27,6 +30,7 @@ export function StaffManagement() {
   const [newDepartment, setNewDepartment] = useState('');
   const [isCreating, setIsCreating] = useState(false);
   const [openRowMenuId, setOpenRowMenuId] = useState<string | null>(null);
+  const [confirmDialog, setConfirmDialog] = useState<ConfirmDialog>(null);
 
   const handleAddStaff = async () => {
     if (!newName.trim() || !newEmail.trim()) return;
@@ -60,8 +64,11 @@ export function StaffManagement() {
   const handleToggleActive = async (staffId: string, name: string, currentStatus: string) => {
     setOpenRowMenuId(null);
     const deactivating = currentStatus === 'Active';
-    if (deactivating && !window.confirm(`Deactivate ${name}?`)) return;
-    await updateStaffRecord(staffId, { status: deactivating ? 'Inactive' : 'Active' });
+    if (deactivating) {
+      setConfirmDialog({ type: 'deactivate', id: staffId, name });
+      return;
+    }
+    await updateStaffRecord(staffId, { status: 'Active' });
   };
 
   // Close an open row menu with Escape.
@@ -74,12 +81,49 @@ export function StaffManagement() {
 
   const handleDeleteStaff = async (staffId: string, name: string) => {
     setOpenRowMenuId(null);
-    if (!window.confirm(`Remove ${name}? This cannot be undone.`)) return;
-    await deleteStaffRecord(staffId);
+    setConfirmDialog({ type: 'delete', id: staffId, name });
+  };
+
+  const handleConfirmDialog = async () => {
+    if (!confirmDialog) return;
+    const { type, id, name } = confirmDialog;
+    setConfirmDialog(null);
+    if (type === 'deactivate') {
+      await updateStaffRecord(id, { status: 'Inactive' });
+    } else {
+      await deleteStaffRecord(id);
+      toast.success(`${name} removed`);
+    }
   };
 
   return (
     <div className="p-6">
+      {/* Inline confirm dialog */}
+      {confirmDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="bg-white rounded-lg shadow-xl p-6 max-w-sm w-full mx-4">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-[15px] font-semibold text-[#1f2937]">
+                {confirmDialog.type === 'deactivate' ? 'Deactivate staff member?' : 'Remove staff member?'}
+              </h2>
+              <button onClick={() => setConfirmDialog(null)} className="p-1 hover:bg-gray-100 rounded">
+                <X className="w-4 h-4 text-[#6b7280]" />
+              </button>
+            </div>
+            <p className="text-[13px] text-[#6b7280] mb-5">
+              {confirmDialog.type === 'deactivate'
+                ? `Deactivate ${confirmDialog.name}? They will not be able to sign in until reactivated.`
+                : `Remove ${confirmDialog.name}? This cannot be undone.`}
+            </p>
+            <div className="flex justify-end gap-3">
+              <button onClick={() => setConfirmDialog(null)} className="px-4 py-2 text-[13px] font-medium text-[#374151] bg-[#f3f4f6] hover:bg-[#e5e7eb] rounded">Cancel</button>
+              <button onClick={handleConfirmDialog} className={`px-4 py-2 text-[13px] font-medium text-white rounded ${confirmDialog.type === 'delete' ? 'bg-red-600 hover:bg-red-700' : 'bg-amber-600 hover:bg-amber-700'}`}>
+                {confirmDialog.type === 'deactivate' ? 'Deactivate' : 'Remove'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* Header */}
       <div className="mb-6">
         <div className="flex items-center justify-between mb-2">

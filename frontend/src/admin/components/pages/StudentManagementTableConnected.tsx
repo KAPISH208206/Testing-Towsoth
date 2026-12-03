@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Search, Download, Plus, MoreVertical, GraduationCap, TrendingUp, TrendingDown, Circle, SlidersHorizontal, ChevronDown, Settings, Link2 } from 'lucide-react';
+import { Search, Download, Plus, MoreVertical, GraduationCap, TrendingUp, TrendingDown, Circle, SlidersHorizontal, ChevronDown, Settings, Link2, X } from 'lucide-react';
+import { toast } from 'sonner';
 import { AddStudentModal } from '../modals/AddStudentModal';
 import { AddStudentWithJoiningLink } from '../students/AddStudentWithJoiningLink';
 import { JoiningLinksDialog } from '../students/JoiningLinksDialog';
@@ -12,6 +13,8 @@ import { formatMetric } from '../../utils/calculations';
 interface StudentManagementTableConnectedProps {
   onNavigate?: (page: PageKey) => void;
 }
+
+type ConfirmDialog = { type: 'deactivate' | 'delete'; id: string; name: string } | null;
 
 export function StudentManagementTableConnected({ onNavigate }: StudentManagementTableConnectedProps) {
   const {
@@ -50,6 +53,7 @@ export function StudentManagementTableConnected({ onNavigate }: StudentManagemen
   const [isAddStudentWithLinkOpen, setIsAddStudentWithLinkOpen] = useState(false);
   const [isJoiningLinksOpen, setIsJoiningLinksOpen] = useState(false);
   const [openRowMenuId, setOpenRowMenuId] = useState<string | null>(null);
+  const [confirmDialog, setConfirmDialog] = useState<ConfirmDialog>(null);
 
   // Exports exactly what's currently visible (respects active filters),
   // same pattern as the real CSV export elsewhere in this admin panel.
@@ -71,8 +75,11 @@ export function StudentManagementTableConnected({ onNavigate }: StudentManagemen
   const handleToggleActive = async (studentId: string, name: string, currentStatus: string) => {
     setOpenRowMenuId(null);
     const deactivating = currentStatus === 'Active';
-    if (deactivating && !window.confirm(`Deactivate ${name}? They will be signed out and can't sign in until reactivated.`)) return;
-    await updateStudentRecord(studentId, { status: deactivating ? 'Inactive' : 'Active' });
+    if (deactivating) {
+      setConfirmDialog({ type: 'deactivate', id: studentId, name });
+      return;
+    }
+    await updateStudentRecord(studentId, { status: 'Active' });
   };
 
   // Close an open row menu with Escape.
@@ -85,8 +92,19 @@ export function StudentManagementTableConnected({ onNavigate }: StudentManagemen
 
   const handleDeleteStudent = async (studentId: string, name: string) => {
     setOpenRowMenuId(null);
-    if (!window.confirm(`Remove ${name}? This cannot be undone.`)) return;
-    await deleteStudentRecord(studentId);
+    setConfirmDialog({ type: 'delete', id: studentId, name });
+  };
+
+  const handleConfirmDialog = async () => {
+    if (!confirmDialog) return;
+    const { type, id, name } = confirmDialog;
+    setConfirmDialog(null);
+    if (type === 'deactivate') {
+      await updateStudentRecord(id, { status: 'Inactive' });
+    } else {
+      await deleteStudentRecord(id);
+      toast.success(`${name} removed`);
+    }
   };
 
   const getTagColor = (tag: string): string => {
@@ -110,6 +128,32 @@ export function StudentManagementTableConnected({ onNavigate }: StudentManagemen
 
   return (
     <div className="p-6">
+      {/* Inline confirm dialog */}
+      {confirmDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="bg-white rounded-lg shadow-xl p-6 max-w-sm w-full mx-4">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-[15px] font-semibold text-[#1f2937]">
+                {confirmDialog.type === 'deactivate' ? 'Deactivate student?' : 'Remove student?'}
+              </h2>
+              <button onClick={() => setConfirmDialog(null)} className="p-1 hover:bg-gray-100 rounded">
+                <X className="w-4 h-4 text-[#6b7280]" />
+              </button>
+            </div>
+            <p className="text-[13px] text-[#6b7280] mb-5">
+              {confirmDialog.type === 'deactivate'
+                ? `${confirmDialog.name} will be signed out and cannot sign in until reactivated.`
+                : `Remove ${confirmDialog.name}? This cannot be undone.`}
+            </p>
+            <div className="flex justify-end gap-3">
+              <button onClick={() => setConfirmDialog(null)} className="px-4 py-2 text-[13px] font-medium text-[#374151] bg-[#f3f4f6] hover:bg-[#e5e7eb] rounded">Cancel</button>
+              <button onClick={handleConfirmDialog} className={`px-4 py-2 text-[13px] font-medium text-white rounded ${confirmDialog.type === 'delete' ? 'bg-red-600 hover:bg-red-700' : 'bg-amber-600 hover:bg-amber-700'}`}>
+                {confirmDialog.type === 'deactivate' ? 'Deactivate' : 'Remove'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* Header */}
       <div className="mb-6">
         <div className="flex items-center justify-between mb-2">

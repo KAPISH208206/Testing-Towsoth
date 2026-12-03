@@ -53,7 +53,7 @@ repository. Update only when a change is confirmed by evidence (see AGENTS.md §
     │   ├── student/           ← student panel (App.tsx + features/hooks/services/…)
     │   ├── admin/             ← admin panel
     │   ├── superadmin/        ← super admin panel
-    │   └── faculty/           ← placeholder (no UI yet)
+    │   └── faculty/           ← faculty panel (dashboard, subjects, assessments, attendance, reports, AI)
     ├── vite.config.ts         ← port 3000, proxy /api → localhost:5000
     └── public/vercel.json     ← SPA rewrite rule for Vercel
 ```

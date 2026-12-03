@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { toast } from 'sonner';
 import { Calendar, Clock, Users, BookOpen, Download, Plus, X } from 'lucide-react';
 import { TimetableEntry } from '../../data/entities';
 import { DAYS, useTimetableManagementData } from '../../hooks/useTimetableManagementData';
@@ -38,6 +39,8 @@ export function TimetableManagement() {
 
   const [addEntryTarget, setAddEntryTarget] = useState<{ day: string; timeSlotId: string } | null>(null);
   useEscapeKey(addEntryTarget !== null, () => setAddEntryTarget(null));
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
+  useEscapeKey(confirmRemoveId !== null, () => setConfirmRemoveId(null));
   const [entrySubjectAssignmentId, setEntrySubjectAssignmentId] = useState('');
   const [entryRoom, setEntryRoom] = useState('');
   const [isSavingEntry, setIsSavingEntry] = useState(false);
@@ -86,14 +89,21 @@ export function TimetableManagement() {
     }
   };
 
-  const handleRemoveEntry = async (id: string) => {
-    if (!window.confirm('Remove this class from the timetable?')) return;
+  const handleRemoveEntry = (id: string) => {
+    setConfirmRemoveId(id);
+  };
+
+  const handleConfirmRemove = async () => {
+    if (!confirmRemoveId) return;
+    const id = confirmRemoveId;
+    setConfirmRemoveId(null);
     await data.deleteTimetableEntry(id);
+    toast.success('Class removed from timetable');
   };
 
   const handleExportSchedule = () => {
     if (!selectedBatch || timetableEntries.length === 0) {
-      alert('Please select a batch with scheduled classes to export.');
+      toast.error('Please select a batch with scheduled classes to export.');
       return;
     }
     const headers = ['Day', 'Time Slot', 'Subject', 'Faculty', 'Room'];
@@ -167,6 +177,26 @@ export function TimetableManagement() {
 
   return (
     <div className="p-6">
+      {/* Inline confirm dialog */}
+      {confirmRemoveId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="bg-white rounded-lg shadow-xl p-6 max-w-sm w-full mx-4">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-[15px] font-semibold text-[#1f2937]">Remove class?</h2>
+              <button onClick={() => setConfirmRemoveId(null)} className="p-1 hover:bg-gray-100 rounded">
+                <X className="w-4 h-4 text-[#6b7280]" />
+              </button>
+            </div>
+            <p className="text-[13px] text-[#6b7280] mb-5">
+              Remove this class from the timetable?
+            </p>
+            <div className="flex justify-end gap-3">
+              <button onClick={() => setConfirmRemoveId(null)} className="px-4 py-2 text-[13px] font-medium text-[#374151] bg-[#f3f4f6] hover:bg-[#e5e7eb] rounded">Cancel</button>
+              <button onClick={handleConfirmRemove} className="px-4 py-2 text-[13px] font-medium text-white bg-red-600 hover:bg-red-700 rounded">Remove</button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* Header */}
       <div className="mb-6">
         <h1 className="text-[20px] text-[#111827] mb-1">Timetable Management</h1>

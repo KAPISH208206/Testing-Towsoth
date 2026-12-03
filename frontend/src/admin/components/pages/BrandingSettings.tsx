@@ -29,6 +29,7 @@ export function BrandingSettings() {
   // UI state
   const [isPreviewMode, setIsPreviewMode] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [watermarkSettings, setWatermarkSettings] = useState({
     enabled: branding.watermarkEnabled ?? true,
     position: (branding.watermarkPosition ?? 'center') as 'center' | 'bottom-right' | 'bottom-left',
@@ -162,35 +163,57 @@ export function BrandingSettings() {
   };
 
   // Reset to defaults
-  const handleReset = async () => {
-    if (confirm('Are you sure you want to reset branding to defaults?')) {
-      try {
-        await resetBranding();
-        setFormData({
-          displayName: branding.displayName,
-          primaryColor: branding.primaryColor,
-          tagline: branding.tagline || '',
-          logoUrl: branding.logoUrl || '',
-        });
-        setWatermarkSettings({
-          enabled: branding.watermarkEnabled ?? true,
-          position: branding.watermarkPosition ?? 'center',
-          opacity: branding.watermarkOpacity ?? 0.05,
-        });
-        setFooterSettings({
-          enabled: branding.footerEnabled ?? true,
-          showCopyright: branding.footerShowCopyright ?? true,
-          showTagline: branding.footerShowTagline ?? false,
-        });
-        success('Branding reset to defaults');
-      } catch (err) {
-        error('Failed to reset branding');
-      }
+  const handleReset = () => {
+    setShowResetConfirm(true);
+  };
+
+  const handleConfirmReset = async () => {
+    setShowResetConfirm(false);
+    try {
+      await resetBranding();
+      setFormData({
+        displayName: branding.displayName,
+        primaryColor: branding.primaryColor,
+        tagline: branding.tagline || '',
+        logoUrl: branding.logoUrl || '',
+      });
+      setWatermarkSettings({
+        enabled: branding.watermarkEnabled ?? true,
+        position: branding.watermarkPosition ?? 'center',
+        opacity: branding.watermarkOpacity ?? 0.05,
+      });
+      setFooterSettings({
+        enabled: branding.footerEnabled ?? true,
+        showCopyright: branding.footerShowCopyright ?? true,
+        showTagline: branding.footerShowTagline ?? false,
+      });
+      success('Branding reset to defaults');
+    } catch (err) {
+      error('Failed to reset branding');
     }
   };
 
   return (
     <div className="p-6 space-y-6">
+      {showResetConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="bg-white rounded-lg shadow-xl p-6 max-w-sm w-full mx-4">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-[15px] font-semibold text-[#1f2937]">Reset branding?</h2>
+              <button onClick={() => setShowResetConfirm(false)} className="p-1 hover:bg-gray-100 rounded">
+                <X className="w-4 h-4 text-[#6b7280]" />
+              </button>
+            </div>
+            <p className="text-[13px] text-[#6b7280] mb-5">
+              Are you sure you want to reset branding to defaults?
+            </p>
+            <div className="flex justify-end gap-3">
+              <button onClick={() => setShowResetConfirm(false)} className="px-4 py-2 text-[13px] font-medium text-[#374151] bg-[#f3f4f6] hover:bg-[#e5e7eb] rounded">Cancel</button>
+              <button onClick={handleConfirmReset} className="px-4 py-2 text-[13px] font-medium text-white bg-red-600 hover:bg-red-700 rounded">Reset</button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>

@@ -1,10 +1,13 @@
-import { AlertOctagon, Power, Pause, Database, Activity, Shield } from "lucide-react";
+import { AlertOctagon, Power, Pause, Database, Activity, Shield, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { superAdminApi } from "../services/apiClient";
 
 interface ApiResponse<T> { success: boolean; data: T; message?: string }
 interface SystemStatus { isFrozen: boolean; isKilled: boolean; database: string }
 interface AuditLogEntry { id: string; timestamp: string; user: string; action: string; details: string }
+
+type PendingAction = { type: 'kill'; activate: boolean } | { type: 'freeze'; freeze: boolean } | null;
 
 export function EmergencyControls() {
   const [status, setStatus] = useState<SystemStatus | null>(null);
@@ -12,6 +15,8 @@ export function EmergencyControls() {
   const [isActing, setIsActing] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [recentActions, setRecentActions] = useState<AuditLogEntry[]>([]);
+  const [pendingAction, setPendingAction] = useState<PendingAction>(null);
+  const [reason, setReason] = useState('');
 
   const loadRecentActions = () => {
     superAdminApi
@@ -38,45 +43,121 @@ export function EmergencyControls() {
     loadRecentActions();
   }, []);
 
-  const handleToggleKillSwitch = async () => {
+  const handleToggleKillSwitch = () => {
     if (!status) return;
-    const activate = !status.isKilled;
-    if (activate && !window.confirm("This will lock out every student, faculty, and admin from the entire platform immediately. Continue?")) {
-      return;
-    }
+    setPendingAction({ type: 'kill', activate: !status.isKilled });
+    setReason('');
+  };
+
+  const handleToggleFreeze = () => {
+    if (!status) return;
+    setPendingAction({ type: 'freeze', freeze: !status.isFrozen });
+    setReason('');
+  };
+
+  const handleConfirmAction = async () => {
+    if (!pendingAction) return;
     setIsActing(true);
     setActionError(null);
+    setPendingAction(null);
     try {
-      const reason = activate ? window.prompt("Reason for activating the kill switch (optional):") || "" : "";
-      await superAdminApi.post<ApiResponse<{ isKilled: boolean }>>("/system/kill-switch", { activate, reason });
+      if (pendingAction.type === 'kill') {
+        await superAdminApi.post<ApiResponse<{ isKilled: boolean }>>("/system/kill-switch", {
+          activate: pendingAction.activate,
+          reason: reason.trim(),
+        });
+        toast.success(pendingAction.activate ? 'Kill switch activated' : 'Kill switch deactivated');
+      } else {
+        await superAdminApi.post<ApiResponse<{ isFrozen: boolean }>>("/system/freeze", {
+          freeze: pendingAction.freeze,
+          reason: reason.trim(),
+        });
+        toast.success(pendingAction.freeze ? 'Platform frozen' : 'Platform unfrozen');
+      }
       loadStatus();
       loadRecentActions();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Failed to update kill switch.");
+      const msg = err instanceof Error ? err.message : 'Action failed.';
+      setActionError(msg);
+      toast.error(msg);
     } finally {
       setIsActing(false);
+      setReason('');
     }
   };
 
-  const handleToggleFreeze = async () => {
-    if (!status) return;
-    const freeze = !status.isFrozen;
-    setIsActing(true);
-    setActionError(null);
-    try {
-      const reason = freeze ? window.prompt("Reason for freezing the platform (optional):") || "" : "";
-      await superAdminApi.post<ApiResponse<{ isFrozen: boolean }>>("/system/freeze", { freeze, reason });
-      loadStatus();
-      loadRecentActions();
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Failed to update freeze state.");
-    } finally {
-      setIsActing(false);
-    }
+  const handleCancelAction = () => {
+    setPendingAction(null);
+    setReason('');
   };
 
   return (
     <div className="flex-1 overflow-y-auto bg-[#f5f6f8] p-6">
+      {/* Inline confirm modal — replaces browser confirm/prompt */}
+      {pendingAction && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+          <div className="bg-white rounded-lg shadow-xl p-6 max-w-md w-full mx-4">
+            <div className="flex items-start justify-between mb-4">
+              <div className="flex items-center gap-3">
+                <AlertOctagon className="w-5 h-5 text-red-600 flex-shrink-0" />
+                <h2 className="text-[#1f2937] font-semibold">
+                  {pendingAction.type === 'kill'
+                    ? pendingAction.activate ? 'Activate Kill Switch?' : 'Deactivate Kill Switch?'
+                    : pendingAction.freeze ? 'Freeze Platform?' : 'Unfreeze Platform?'}
+                </h2>
+              </div>
+              <button onClick={handleCancelAction} className="p-1 hover:bg-gray-100 rounded">
+                <X className="w-4 h-4 text-[#6b7280]" />
+              </button>
+            </div>
+            <p className="text-[13px] text-[#6b7280] mb-4">
+              {pendingAction.type === 'kill' && pendingAction.activate
+                ? 'This will lock out every student, faculty, and admin from the entire platform immediately. Super Admin access is preserved. This action is audit-logged.'
+                : pendingAction.type === 'kill'
+                ? 'This will restore access for all users. This action is audit-logged.'
+                : pendingAction.freeze
+                ? 'This will block all write operations platform-wide. Read access remains available. Super Admin writes are preserved.'
+                : 'This will restore normal write access for all users.'}
+            </p>
+            {((pendingAction.type === 'kill' && pendingAction.activate) || (pendingAction.type === 'freeze' && pendingAction.freeze)) && (
+              <div className="mb-4">
+                <label className="block text-[12px] font-medium text-[#374151] mb-1">
+                  Reason (optional — recorded in audit log)
+                </label>
+                <input
+                  type="text"
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  placeholder="e.g. Scheduled maintenance"
+                  className="w-full px-3 py-2 text-[13px] border border-[#d1d5db] rounded focus:outline-none focus:ring-2 focus:ring-red-300"
+                  autoFocus
+                  onKeyDown={(e) => { if (e.key === 'Enter') handleConfirmAction(); if (e.key === 'Escape') handleCancelAction(); }}
+                />
+              </div>
+            )}
+            <div className="flex justify-end gap-3">
+              <button
+                onClick={handleCancelAction}
+                className="px-4 py-2 text-[13px] font-medium text-[#374151] bg-[#f3f4f6] hover:bg-[#e5e7eb] rounded transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleConfirmAction}
+                className={`px-4 py-2 text-[13px] font-medium text-white rounded transition-colors ${
+                  pendingAction.type === 'kill' && pendingAction.activate
+                    ? 'bg-red-600 hover:bg-red-700'
+                    : pendingAction.type === 'freeze' && pendingAction.freeze
+                    ? 'bg-amber-600 hover:bg-amber-700'
+                    : 'bg-emerald-600 hover:bg-emerald-700'
+                }`}
+              >
+                Confirm
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       <div className="max-w-[1200px] mx-auto space-y-6">
         {/* Header */}
         <div className="flex items-center gap-3">

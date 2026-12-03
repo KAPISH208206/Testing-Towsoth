@@ -1,13 +1,16 @@
 import { useState } from 'react';
-import { Upload, FileText, Trash2, ExternalLink } from 'lucide-react';
+import { Upload, FileText, Trash2, ExternalLink, X } from 'lucide-react';
 import { UploadContentModal } from '../modals/UploadContentModal';
 import { FilterBar } from '../filters/FilterBar';
 import { useContentManagementData } from '../../hooks/useContentManagementData';
 import { useData } from '../../contexts/DataContext';
 import { useToast } from '../../contexts/ToastContext';
 
+type ConfirmDelete = { id: string; title: string } | null;
+
 export function ContentManagement() {
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState<ConfirmDelete>(null);
   const {
     selectedTab,
     setSelectedTab,
@@ -29,8 +32,14 @@ export function ContentManagement() {
     .map(([type, count]) => ({ type, count, percentage: content.length ? Math.round((count / content.length) * 100) : 0 }))
     .sort((a, b) => b.count - a.count);
 
-  const handleDelete = async (id: string, title: string) => {
-    if (!confirm(`Delete "${title}"? This can't be undone.`)) return;
+  const handleDelete = (id: string, title: string) => {
+    setConfirmDelete({ id, title });
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!confirmDelete) return;
+    const { id } = confirmDelete;
+    setConfirmDelete(null);
     try {
       await deleteContent(id);
       success('Content deleted');
@@ -41,6 +50,26 @@ export function ContentManagement() {
 
   return (
     <div className="p-6">
+      {/* Inline confirm dialog */}
+      {confirmDelete && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="bg-white rounded-lg shadow-xl p-6 max-w-sm w-full mx-4">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-[15px] font-semibold text-[#1f2937]">Delete content?</h2>
+              <button onClick={() => setConfirmDelete(null)} className="p-1 hover:bg-gray-100 rounded">
+                <X className="w-4 h-4 text-[#6b7280]" />
+              </button>
+            </div>
+            <p className="text-[13px] text-[#6b7280] mb-5">
+              Delete &quot;{confirmDelete.title}&quot;? This can't be undone.
+            </p>
+            <div className="flex justify-end gap-3">
+              <button onClick={() => setConfirmDelete(null)} className="px-4 py-2 text-[13px] font-medium text-[#374151] bg-[#f3f4f6] hover:bg-[#e5e7eb] rounded">Cancel</button>
+              <button onClick={handleConfirmDelete} className="px-4 py-2 text-[13px] font-medium text-white bg-red-600 hover:bg-red-700 rounded">Delete</button>
+            </div>
+          </div>
+        </div>
+      )}
       <div className="flex items-center justify-between mb-6">
         <div>
           <h1 className="text-[20px] text-[#111827] mb-1">Course Content Management</h1>

@@ -1,4 +1,5 @@
 import { useState, useRef } from 'react';
+import { toast } from 'sonner';
 import { useInstitutionBranding, type ValidationResult } from '../../contexts/InstitutionBrandingEngine';
 import {
   AlertTriangle,
@@ -50,7 +51,7 @@ export function InstitutionBrandingSettings() {
 
   const handleSave = async () => {
     if (!validation.valid) {
-      alert('Please fix validation errors before saving');
+      toast.error('Please fix validation errors before saving');
       return;
     }
 
@@ -58,9 +59,9 @@ export function InstitutionBrandingSettings() {
     try {
       await updateBranding(formData);
       setHasUnsavedChanges(false);
-      alert('Branding updated successfully!');
+      toast.success('Branding updated successfully');
     } catch (error) {
-      alert(`Failed to save: ${error}`);
+      toast.error(`Failed to save: ${error}`);
     } finally {
       setIsSaving(false);
     }
@@ -93,9 +94,9 @@ export function InstitutionBrandingSettings() {
       });
       setShowResetConfirm(false);
       setHasUnsavedChanges(false);
-      alert('Branding reset to default');
+      toast.success('Branding reset to default');
     } catch (error) {
-      alert(`Failed to reset: ${error}`);
+      toast.error(`Failed to reset: ${error}`);
     }
   };
 
@@ -109,9 +110,9 @@ export function InstitutionBrandingSettings() {
         tagline: state.branding.tagline || '',
       });
       setHasUnsavedChanges(false);
-      alert('Rolled back to previous version');
+      toast.success('Rolled back to previous version');
     } catch (error) {
-      alert(`Failed to rollback: ${error}`);
+      toast.error(`Failed to rollback: ${error}`);
     }
   };
 
@@ -121,18 +122,18 @@ export function InstitutionBrandingSettings() {
 
     try {
       await uploadLogo(file);
-      alert('Logo uploaded successfully!');
+      toast.success('Logo uploaded successfully');
     } catch (error) {
-      alert(`Failed to upload logo: ${error}`);
+      toast.error(`Failed to upload logo: ${error}`);
     }
   };
 
   const handleLogoRemove = async () => {
     try {
       await removeLogo();
-      alert('Logo removed');
+      toast.success('Logo removed');
     } catch (error) {
-      alert(`Failed to remove logo: ${error}`);
+      toast.error(`Failed to remove logo: ${error}`);
     }
   };
 

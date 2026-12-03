@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link2, X } from 'lucide-react';
+import { toast } from 'sonner';
 import { useData } from '../../contexts/DataContext';
 import { listJoiningLinks, revokeJoiningLink, type JoiningLinkSummary } from '../../services/joiningLinkService';
 
@@ -26,6 +27,7 @@ export function JoiningLinksDialog({ open, onClose }: { open: boolean; onClose: 
   const [error, setError] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
+  const [confirmRevoke, setConfirmRevoke] = useState<JoiningLinkSummary | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -45,10 +47,15 @@ export function JoiningLinksDialog({ open, onClose }: { open: boolean; onClose: 
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (confirmRevoke) { setConfirmRevoke(null); return; }
+        onClose();
+      }
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [open, onClose, confirmRevoke]);
 
   if (!open) return null;
 
@@ -57,21 +64,50 @@ export function JoiningLinksDialog({ open, onClose }: { open: boolean; onClose: 
   const shown = showAll ? links : pending;
 
   const revoke = async (link: JoiningLinkSummary) => {
-    if (!window.confirm(`Revoke the joining link for ${link.name}? It will stop working immediately.`)) return;
+    setConfirmRevoke(link);
+  };
+
+  const handleConfirmRevoke = async () => {
+    if (!confirmRevoke) return;
+    const link = confirmRevoke;
+    setConfirmRevoke(null);
     setRevoking(link.id);
     try {
       await revokeJoiningLink(link.id);
       setLinks((prev) => prev.map((l) => (l.id === link.id ? { ...l, isRevoked: true } : l)));
       setError(null);
+      toast.success(`Link for ${link.name} revoked`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not revoke the link.');
+      toast.error('Failed to revoke joining link');
     } finally {
       setRevoking(null);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 px-4" onClick={onClose}>
+    <>
+      {/* Inline confirm dialog for revoke */}
+      {confirmRevoke && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/50">
+          <div className="bg-white rounded-lg shadow-xl p-6 max-w-sm w-full mx-4">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-[15px] font-semibold text-[#1f2937]">Revoke joining link?</h2>
+              <button onClick={() => setConfirmRevoke(null)} className="p-1 hover:bg-gray-100 rounded">
+                <X className="w-4 h-4 text-[#6b7280]" />
+              </button>
+            </div>
+            <p className="text-[13px] text-[#6b7280] mb-5">
+              Revoke the link for <strong>{confirmRevoke.name}</strong>? It will stop working immediately.
+            </p>
+            <div className="flex justify-end gap-3">
+              <button onClick={() => setConfirmRevoke(null)} className="px-4 py-2 text-[13px] font-medium text-[#374151] bg-[#f3f4f6] hover:bg-[#e5e7eb] rounded">Cancel</button>
+              <button onClick={handleConfirmRevoke} className="px-4 py-2 text-[13px] font-medium text-white bg-red-600 hover:bg-red-700 rounded">Revoke</button>
+            </div>
+          </div>
+        </div>
+      )}
+      <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 px-4" onClick={onClose}>
       <div
         role="dialog"
         aria-modal="true"
@@ -150,5 +186,6 @@ export function JoiningLinksDialog({ open, onClose }: { open: boolean; onClose: 
         </div>
       </div>
     </div>
+    </>
   );
 }

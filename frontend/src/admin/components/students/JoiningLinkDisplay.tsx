@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Copy, Check, Mail, RefreshCw, Clock, AlertCircle, ExternalLink } from 'lucide-react';
+import { Copy, Check, Mail, RefreshCw, Clock, AlertCircle, ExternalLink, X } from 'lucide-react';
 import { JoiningLinkData, buildJoiningUrl, formatExpiryTime, getTimeRemaining } from '../../utils/joiningLinkUtils';
 import { useToast } from '../../contexts/ToastContext';
 
@@ -21,6 +21,7 @@ export function JoiningLinkDisplay({
   const { success, error: showError } = useToast();
   const [copied, setCopied] = useState(false);
   const [timeRemaining, setTimeRemaining] = useState(getTimeRemaining(linkData.expiresAt));
+  const [showRegenerateConfirm, setShowRegenerateConfirm] = useState(false);
   
   const joiningUrl = buildJoiningUrl(linkData.token);
   
@@ -57,14 +58,17 @@ export function JoiningLinkDisplay({
   };
   
   // Regenerate link
-  const handleRegenerate = async () => {
-    if (confirm('Are you sure you want to regenerate this joining link? The old link will become invalid.')) {
-      try {
-        await onRegenerate();
-        success('New joining link generated successfully');
-      } catch (err) {
-        showError(err instanceof Error ? err.message : 'Failed to regenerate joining link');
-      }
+  const handleRegenerate = () => {
+    setShowRegenerateConfirm(true);
+  };
+
+  const handleConfirmRegenerate = async () => {
+    setShowRegenerateConfirm(false);
+    try {
+      await onRegenerate();
+      success('New joining link generated successfully');
+    } catch (err) {
+      showError(err instanceof Error ? err.message : 'Failed to regenerate joining link');
     }
   };
   
@@ -74,6 +78,26 @@ export function JoiningLinkDisplay({
   
   return (
     <div className="bg-white border border-[#e5e7eb] p-4 sm:p-6 space-y-4 sm:space-y-5">
+      {/* Inline confirm dialog for regenerate */}
+      {showRegenerateConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="bg-white rounded-lg shadow-xl p-6 max-w-sm w-full mx-4">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-[15px] font-semibold text-[#1f2937]">Regenerate joining link?</h2>
+              <button onClick={() => setShowRegenerateConfirm(false)} className="p-1 hover:bg-gray-100 rounded">
+                <X className="w-4 h-4 text-[#6b7280]" />
+              </button>
+            </div>
+            <p className="text-[13px] text-[#6b7280] mb-5">
+              The current link for <strong>{studentName}</strong> will become invalid immediately. A new link will be generated.
+            </p>
+            <div className="flex justify-end gap-3">
+              <button onClick={() => setShowRegenerateConfirm(false)} className="px-4 py-2 text-[13px] font-medium text-[#374151] bg-[#f3f4f6] hover:bg-[#e5e7eb] rounded">Cancel</button>
+              <button onClick={handleConfirmRegenerate} className="px-4 py-2 text-[13px] font-medium text-white bg-[#1e40af] hover:bg-[#1d4ed8] rounded">Regenerate</button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
