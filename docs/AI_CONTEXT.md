@@ -145,8 +145,7 @@ node scripts/ai/verify-project --build  # also runs production build
 ## Known Limitations & Gaps
 
 - Faculty panel frontend exists and is crawled end to end (dashboard, subjects, assessments, attendance, reports, communication, AI assistant); it is no longer a placeholder.
-- No "Add Stream" / "Add Batch" / "Add Subject" buttons in Admin UI — endpoints exist,
-  no UI wired yet (`POST /api/admin/streams`, `/api/admin/batches`).
+- Admin UI includes creation modals for Streams, Batches, and Subjects (`POST /api/admin/streams`, `/api/admin/batches`, `/api/admin/subjects`).
 - Super Admin Billing, Governance, Compliance, and infrastructure System Logs
   remain intentionally limited where no corresponding billing/observability
   backend exists; Security Center and AI Control Center use their implemented
