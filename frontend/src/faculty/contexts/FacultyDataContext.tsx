@@ -29,6 +29,7 @@ export interface FacultyAssessment {
   batchId: string;
   type: string;
   totalMarks: number;
+  weightage?: number;
   date: string;
   status: 'Draft' | 'Published' | 'Completed';
   submittedCount: number;

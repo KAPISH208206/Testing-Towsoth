@@ -13,6 +13,13 @@ import {
   Batch,
   Stream,
 } from '../data/entities';
+import { gradeFor, subjectPercentage, weightedAverage, type GradingScale } from '../../services/grading';
+
+export interface PolicyThresholds {
+  scale: GradingScale;
+  passPercentage: number;
+  attendanceMinimum: number;
+}
 
 // =============================================================================
 // DERIVED VALUE CALCULATIONS - AUTO-COMPUTED FROM BASE DATA
@@ -58,33 +65,38 @@ export function calculateSubjectGrade(
   subjectId: string,
   assessmentMarks: AssessmentMark[],
   assessments: Assessment[],
-  subjects: Subject[]
+  subjects: Subject[],
+  policy?: Pick<PolicyThresholds, 'scale' | 'passPercentage'>
 ): { marks: number; grade: string; gpa: number } | null {
   const subject = subjects.find((s) => s.id === subjectId);
   if (!subject) return null;
 
   const subjectAssessments = assessments.filter((a) => a.subjectId === subjectId);
 
-  // Percentage on each graded assessment, weighted by its weightage and
-  // normalised over the assessments graded so far. When no graded
-  // assessment carries a weightage, every one counts equally.
-  const graded: { pct: number; weight: number }[] = [];
+  const items: { percentage: number | null; weightage?: number | null }[] = [];
   for (const assessment of subjectAssessments) {
     const mark = assessmentMarks.find(
       (m) => m.assessmentId === assessment.id && m.studentId === studentId
     );
     if (mark && assessment.totalMarks > 0) {
-      graded.push({ pct: (mark.marksObtained / assessment.totalMarks) * 100, weight: assessment.weightage || 0 });
+      items.push({ percentage: (mark.marksObtained / assessment.totalMarks) * 100, weightage: assessment.weightage || 0 });
     }
   }
-  if (graded.length === 0) return null;
+  const finalMarks = subjectPercentage(items);
+  if (finalMarks === null) return null;
 
-  const totalWeight = graded.reduce((sum, g) => sum + g.weight, 0);
-  const finalMarks = totalWeight > 0
-    ? graded.reduce((sum, g) => sum + g.pct * g.weight, 0) / totalWeight
-    : graded.reduce((sum, g) => sum + g.pct, 0) / graded.length;
+  if (policy) {
+    const res = gradeFor(finalMarks, policy.scale, policy.passPercentage);
+    if (res) {
+      return {
+        marks: finalMarks,
+        grade: res.grade,
+        gpa: policy.scale.usesPoints ? (res.points ?? 0) : finalMarks,
+      };
+    }
+  }
 
-  // Calculate grade and GPA
+  // Default 10-point fallback when called without institution policy context
   let grade = 'F';
   let gpa = 0;
 
@@ -107,13 +119,23 @@ export function calculateOverallGPA(
   batchId: string,
   assessmentMarks: AssessmentMark[],
   assessments: Assessment[],
-  subjects: Subject[]
+  subjects: Subject[],
+  policy?: Pick<PolicyThresholds, 'scale' | 'passPercentage'>
 ): number | null {
-  // Credit-weighted over the subjects that have at least one graded
-  // assessment for this student; null until anything has been graded.
   const batchSubjects = subjects.filter(
     (s) => s.batchId === batchId || s.batchId === null
   );
+
+  if (policy) {
+    const entries = batchSubjects.map((subject) => {
+      const g = calculateSubjectGrade(studentId, subject.id, assessmentMarks, assessments, subjects, policy);
+      return {
+        percentage: g ? g.marks : null,
+        credits: subject.credits > 0 ? subject.credits : 1,
+      };
+    });
+    return weightedAverage(entries, policy.scale, policy.passPercentage).value;
+  }
 
   let totalCredits = 0;
   let totalWeightedGPA = 0;
@@ -129,9 +151,11 @@ export function calculateOverallGPA(
   return totalCredits > 0 ? totalWeightedGPA / totalCredits : null;
 }
 
-export function calculatePercentage(gpa: number | null): number | null {
-  // Convert 10-point GPA to percentage
-  return gpa === null ? null : (gpa / 10) * 100;
+export function calculatePercentage(gpa: number | null, scale?: Pick<GradingScale, 'usesPoints' | 'maxPoints'>): number | null {
+  if (gpa === null) return null;
+  if (scale && !scale.usesPoints) return gpa;
+  const maxPoints = scale?.maxPoints && scale.maxPoints > 0 ? scale.maxPoints : 10;
+  return (gpa / maxPoints) * 100;
 }
 
 export function getAcademicClassification(percentage: number): string {
@@ -242,15 +266,24 @@ export function generateAcademicTags(
 // marked attendance has no evidence of risk (their GPA/attendance show "—").
 export function calculateRiskLevel(
   gpa: number | null,
-  attendance: number | null
+  attendance: number | null,
+  policy?: PolicyThresholds
 ): 'Low' | 'Medium' | 'High' {
-  // High Risk: GPA < 6.0 OR attendance < 70%
+  const minAtt = policy?.attendanceMinimum ?? 75;
+  if (policy) {
+    const pct = calculatePercentage(gpa, policy.scale);
+    if ((pct !== null && pct < policy.passPercentage) || (attendance !== null && attendance < minAtt)) {
+      return 'High';
+    }
+    if ((pct !== null && pct < policy.passPercentage + 15) || (attendance !== null && attendance < minAtt + 5)) {
+      return 'Medium';
+    }
+    return 'Low';
+  }
+
+  // Fallback when called without institution policy context
   if ((gpa !== null && gpa < 6.0) || (attendance !== null && attendance < 70)) return 'High';
-
-  // Medium Risk: GPA < 7.5 OR attendance < 80%
   if ((gpa !== null && gpa < 7.5) || (attendance !== null && attendance < 80)) return 'Medium';
-
-  // Low Risk: Otherwise
   return 'Low';
 }
 

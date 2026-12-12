@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, ReactNode } from 'react';
 import * as calculations from '../utils/calculations';
 import { adminApi } from '../services/apiClient';
+import { useInstitutionProfile } from '../../services/institutionProfile';
 import {
   Stream,
   Batch,
@@ -412,6 +413,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
     return timeSlots.filter(ts => slotIds.includes(ts.id)).sort((a, b) => a.order - b.order);
   };
 
+  const { profile } = useInstitutionProfile();
+  const policy: calculations.PolicyThresholds = {
+    scale: profile.academicPolicy.scale,
+    passPercentage: profile.academicPolicy.passPercentage,
+    attendanceMinimum: profile.academicPolicy.attendanceMinimum,
+  };
+
   // Student metrics
   const getStudentAttendance = (studentId: string) => 
     calculations.calculateOverallAttendance(studentId, attendanceRecords);
@@ -424,19 +432,20 @@ export function DataProvider({ children }: { children: ReactNode }) {
       student.batchId,
       assessmentMarks,
       assessments,
-      subjects
+      subjects,
+      policy
     );
   };
   
   const getStudentPercentage = (studentId: string) => {
     const gpa = getStudentGPA(studentId);
-    return calculations.calculatePercentage(gpa);
+    return calculations.calculatePercentage(gpa, policy.scale);
   };
   
   const getStudentRiskLevel = (studentId: string) => {
     const gpa = getStudentGPA(studentId);
     const attendance = getStudentAttendance(studentId);
-    return calculations.calculateRiskLevel(gpa, attendance);
+    return calculations.calculateRiskLevel(gpa, attendance, policy);
   };
   
   // Real trend: the student's average score on their more recent graded

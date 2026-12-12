@@ -18,6 +18,11 @@ const subtopicSchema = new mongoose.Schema(
 
 const topicSchema = new mongoose.Schema(
   {
+    institutionId: {
+      type: String,
+      default: null,
+      index: true,
+    },
     subjectName: {
       type: String,
       required: true,
@@ -38,6 +43,6 @@ const topicSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-topicSchema.index({ subjectName: 1, order: 1 });
+topicSchema.index({ institutionId: 1, subjectName: 1, order: 1 });
 
 module.exports = mongoose.model("Topic", topicSchema);

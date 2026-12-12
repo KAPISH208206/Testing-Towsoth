@@ -6,7 +6,7 @@ const { sendSuccess, sendError, sendServerError } = require("../utils/apiRespons
 // is requested and no Topic docs exist for it yet, so any subject an admin
 // creates (any name) gets a real, working topic list instead of a 404/empty
 // screen. Admin-authored topic management can override/extend this later.
-function defaultTopicsFor(subjectName) {
+function defaultTopicsFor(subjectName, institutionId = null) {
   const base = [
     { title: "Foundations", difficulty: "Beginner", estimatedTime: "2h 00m", subtopicTitles: ["Core Concepts", "Key Definitions", "Worked Examples"] },
     { title: "Core Principles", difficulty: "Intermediate", estimatedTime: "3h 00m", subtopicTitles: ["Principle Overview", "Applications", "Common Mistakes", "Practice Set"] },
@@ -15,6 +15,7 @@ function defaultTopicsFor(subjectName) {
   ];
 
   return base.map((t, i) => ({
+    institutionId,
     subjectName,
     title: `${subjectName}: ${t.title}`,
     description: `${t.title} in ${subjectName} — build up from fundamentals to exam-level application.`,
@@ -35,10 +36,15 @@ const getTopicsForSubject = async (req, res) => {
     const { subjectName } = req.params;
     if (!subjectName) return sendError(res, 400, "subjectName is required");
 
-    let topics = await Topic.find({ subjectName }).sort({ order: 1 });
+    const institutionId = req.user.institutionId ? String(req.user.institutionId) : null;
+    let topics = await Topic.find({ subjectName, institutionId }).sort({ order: 1 });
+
+    if (topics.length === 0 && institutionId) {
+      topics = await Topic.find({ subjectName, institutionId: null }).sort({ order: 1 });
+    }
 
     if (topics.length === 0) {
-      topics = await Topic.insertMany(defaultTopicsFor(subjectName));
+      topics = await Topic.insertMany(defaultTopicsFor(subjectName, institutionId));
     }
 
     const topicIds = topics.map((t) => t._id);

@@ -2,9 +2,11 @@ import { useMemo, useState } from 'react';
 import { ArrowLeft, Save } from 'lucide-react';
 import { useFacultyData, type FacultyAssessment } from '../../contexts/FacultyDataContext';
 import { useToast } from '../../contexts/ToastContext';
+import { assessmentTypeLabel, useInstitutionProfile } from '../../../services/institutionProfile';
 
 export function FacultyAssessmentsPage() {
   const { assessments, students, subjects, submitMarks, createAssessment, isLoading } = useFacultyData();
+  const { profile } = useInstitutionProfile();
   const { success, error } = useToast();
   const [gradingAssessment, setGradingAssessment] = useState<FacultyAssessment | null>(null);
   const [marks, setMarks] = useState<Record<string, string>>({});
@@ -17,13 +19,29 @@ export function FacultyAssessmentsPage() {
   const [newName, setNewName] = useState('');
   const [newType, setNewType] = useState('Quiz');
   const [newTotalMarks, setNewTotalMarks] = useState('100');
+  const [newWeightage, setNewWeightage] = useState('');
   const [newDate, setNewDate] = useState('');
   const [isCreating, setIsCreating] = useState(false);
 
+  const selectedAssignment = subjects.find((s) => s.assignmentId === newAssignmentId);
+  const existingWeightage = useMemo(() => {
+    if (!selectedAssignment) return 0;
+    return assessments
+      .filter((a) => a.subjectId === selectedAssignment.subjectId && a.batchId === selectedAssignment.batchId)
+      .reduce((sum, a) => sum + (a.weightage || 0), 0);
+  }, [assessments, selectedAssignment]);
+
+  const parsedWeightage = newWeightage.trim() === '' ? 0 : Number(newWeightage);
+  const projectedWeightage = existingWeightage + (Number.isFinite(parsedWeightage) ? parsedWeightage : 0);
+
   const handleCreateAssessment = async () => {
-    const assignment = subjects.find((s) => s.assignmentId === newAssignmentId);
+    const assignment = selectedAssignment;
     if (!assignment || !newName.trim() || !newDate) {
       error('Choose a subject, name your assessment, and set a date.');
+      return;
+    }
+    if (!Number.isFinite(parsedWeightage) || parsedWeightage < 0 || parsedWeightage > 100) {
+      error('Weightage must be between 0 and 100.');
       return;
     }
     setIsCreating(true);
@@ -34,6 +52,7 @@ export function FacultyAssessmentsPage() {
         name: newName.trim(),
         type: newType,
         totalMarks: Number(newTotalMarks) || 100,
+        weightage: parsedWeightage,
         date: newDate,
       });
       success('Assessment created');
@@ -41,6 +60,7 @@ export function FacultyAssessmentsPage() {
       setNewName('');
       setNewType('Quiz');
       setNewTotalMarks('100');
+      setNewWeightage('');
       setNewDate('');
       setShowCreateForm(false);
     } catch (err) {
@@ -207,11 +227,9 @@ export function FacultyAssessmentsPage() {
               onChange={(e) => setNewType(e.target.value)}
               className="px-3 py-2 border border-[#d1d5db] text-[13px]"
             >
-              <option value="Quiz">Quiz</option>
-              <option value="Assignment">Assignment</option>
-              <option value="Midterm">Midterm</option>
-              <option value="Final">Final</option>
-              <option value="Project">Project</option>
+              {['Quiz', 'Assignment', 'Midterm', 'Final', 'Project'].map((t) => (
+                <option key={t} value={t}>{assessmentTypeLabel(profile.template, t)}</option>
+              ))}
             </select>
           </div>
           <input
@@ -221,7 +239,7 @@ export function FacultyAssessmentsPage() {
             placeholder="Assessment name (e.g. Unit Test 2 — Thermodynamics)"
             className="w-full px-3 py-2 border border-[#d1d5db] text-[13px]"
           />
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-3 gap-3">
             <input
               type="number"
               min={1}
@@ -231,12 +249,26 @@ export function FacultyAssessmentsPage() {
               className="px-3 py-2 border border-[#d1d5db] text-[13px]"
             />
             <input
+              type="number"
+              min={0}
+              max={100}
+              value={newWeightage}
+              onChange={(e) => setNewWeightage(e.target.value)}
+              placeholder="Weightage % (optional)"
+              className="px-3 py-2 border border-[#d1d5db] text-[13px]"
+            />
+            <input
               type="date"
               value={newDate}
               onChange={(e) => setNewDate(e.target.value)}
               className="px-3 py-2 border border-[#d1d5db] text-[13px]"
             />
           </div>
+          {selectedAssignment && projectedWeightage > 100 && (
+            <p className="text-[12px] text-amber-700 bg-amber-50 border border-amber-200 px-3 py-2">
+              Warning: combined weightage for {selectedAssignment.subjectName} ({selectedAssignment.batchName}) will be {projectedWeightage}% (exceeds 100%). Marks are still normalised over graded assessments.
+            </p>
+          )}
           <button
             onClick={handleCreateAssessment}
             disabled={isCreating}
@@ -265,7 +297,7 @@ export function FacultyAssessmentsPage() {
                 typeFilter === t ? 'bg-[#111827] text-white border-[#111827]' : 'bg-white text-[#374151] border-[#d1d5db]'
               }`}
             >
-              {t}
+              {assessmentTypeLabel(profile.template, t)}
             </button>
           ))}
         </div>
@@ -278,12 +310,13 @@ export function FacultyAssessmentsPage() {
           <p className="text-[14px] text-[#6b7280]">No assessments yet for your subjects</p>
         </div>
       ) : (
-        <div className="bg-white border border-[#d1d5db]">
+        <div className="bg-white border border-[#d1d5db] overflow-x-auto">
           <table className="w-full">
             <thead className="bg-[#f9fafb] border-b border-[#d1d5db]">
               <tr>
                 <th className="px-4 py-3 text-left text-[11px] text-[#6b7280] uppercase tracking-wider">Assessment</th>
                 <th className="px-4 py-3 text-left text-[11px] text-[#6b7280] uppercase tracking-wider">Type</th>
+                <th className="px-4 py-3 text-center text-[11px] text-[#6b7280] uppercase tracking-wider">Weightage</th>
                 <th className="px-4 py-3 text-left text-[11px] text-[#6b7280] uppercase tracking-wider">Date</th>
                 <th className="px-4 py-3 text-center text-[11px] text-[#6b7280] uppercase tracking-wider">Status</th>
                 <th className="px-4 py-3 text-center text-[11px] text-[#6b7280] uppercase tracking-wider">Graded</th>
@@ -294,7 +327,8 @@ export function FacultyAssessmentsPage() {
               {filteredAssessments.map((a) => (
                 <tr key={a.id} className="border-b border-[#e5e7eb] hover:bg-[#f9fafb]">
                   <td className="px-4 py-3 text-[13px] text-[#111827]">{a.name}</td>
-                  <td className="px-4 py-3 text-[12px] text-[#6b7280]">{a.type}</td>
+                  <td className="px-4 py-3 text-[12px] text-[#6b7280]">{assessmentTypeLabel(profile.template, a.type)}</td>
+                  <td className="px-4 py-3 text-center text-[12px] text-[#6b7280]">{a.weightage ? `${a.weightage}%` : 'Equal'}</td>
                   <td className="px-4 py-3 text-[13px] text-[#6b7280]">{a.date}</td>
                   <td className="px-4 py-3 text-center">
                     <span className={`px-2 py-0.5 text-[11px] ${

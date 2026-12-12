@@ -8,6 +8,7 @@
     "build": "node ./node_modules/vite/bin/vite.js build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
+    "test": "node --test --experimental-strip-types src/services/grading.test.ts",
     "audit:browser": "node tests/browser-audit.mjs"
   },
   "dependencies": {
